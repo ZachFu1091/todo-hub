@@ -18,6 +18,7 @@ ISSUE_FIELDS = """
     id identifier title url branchName priority dueDate createdAt updatedAt completedAt canceledAt
     state { id name type }
     project { id name }
+    projectMilestone { id name }
     parent { id identifier title }
     team { id }
     labels { nodes { id name parent { id name } } }
@@ -62,6 +63,7 @@ class TeamMeta:
     viewer_id: str
     viewer_name: str
     projects: list[dict] = field(default_factory=list)   # [{id, name}], not completed or canceled
+    milestones: dict[str, list[dict]] = field(default_factory=dict)   # by project name: see Linear.my_milestones
     client_group: dict | None = None   # {id, color, team_id} of the client label group; None if Linear has none
 
     @property
@@ -179,6 +181,7 @@ class Linear:
             {"group": client_group},
         )
         projects = self.team_projects(team["id"])
+        milestones = self.my_milestones()
         # The client label group: a workspace group or this team's. A plain label can have the same name.
         node = next((g for g in data["issueLabels"]["nodes"]
                      if g["isGroup"] and (g["team"] is None or g["team"]["id"] == team["id"])), None)
@@ -190,6 +193,7 @@ class Linear:
             viewer_id=data["viewer"]["id"],
             viewer_name=data["viewer"]["name"],
             projects=sorted(projects, key=lambda p: p["name"].lower()),
+            milestones=milestones,
             client_group=group,
         )
 
@@ -229,6 +233,32 @@ class Linear:
                 if (read(p) or "") not in ("completed", "canceled")
             ]
         return []
+
+    def my_milestones(self) -> dict[str, list[dict]]:
+        """The milestones of the projects that hold my open issues, by project name, in Linear's order:
+        [{id, name, target_date, progress (0-100), done, next}]. The next one is the first that is not done.
+        A separate query: inside team_projects() it passes Linear's complexity limit."""
+        nodes = self._paginate(
+            """
+            query($after: String) {
+              projectMilestones(first: 250, after: $after, filter: { project: { issues: { some: {
+                assignee: { isMe: { eq: true } }, state: { type: { nin: ["completed", "canceled", "duplicate"] } }
+              } } } }) {
+                nodes { id name targetDate sortOrder status progress project { name } }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+            """,
+            ["projectMilestones"],
+        )
+        by_project: dict[str, list[dict]] = {}
+        for m in sorted(nodes, key=lambda m: m["sortOrder"]):
+            milestones = by_project.setdefault(m["project"]["name"], [])
+            done = m["status"] == "done"
+            milestones.append({"id": m["id"], "name": m["name"], "target_date": m["targetDate"],
+                               "progress": round(m["progress"]), "done": done,
+                               "next": not done and all(x["done"] for x in milestones)})
+        return by_project
 
     def initiative_projects(self, ref: str) -> list[dict]:
         """Projects in an initiative, found by its name or id (``Q4 Missions``, or an id Linear
@@ -385,7 +415,8 @@ class Linear:
     def create_issue(self, *, team_id: str, title: str, description: str, assignee_id: str,
                      state_id: str, priority: int, due_date: str | None,
                      label_ids: list[str], parent_id: str | None = None,
-                     project_id: str | None = None, subscriber_ids: list[str] | None = None) -> dict:
+                     project_id: str | None = None, project_milestone_id: str | None = None,
+                     subscriber_ids: list[str] | None = None) -> dict:
         fields = {
             "teamId": team_id,
             "title": title,
@@ -400,6 +431,8 @@ class Linear:
             fields["parentId"] = parent_id
         if project_id:
             fields["projectId"] = project_id
+        if project_milestone_id:
+            fields["projectMilestoneId"] = project_milestone_id
         if subscriber_ids:
             fields["subscriberIds"] = subscriber_ids
         data = self.gql(
@@ -621,6 +654,7 @@ def shape_issue(issue: dict, settings: Settings) -> dict:
         "completed_at": issue.get("completedAt"),
         "state": issue["state"],
         "project": issue["project"]["name"] if issue.get("project") else None,
+        "milestone": issue["projectMilestone"]["name"] if issue.get("projectMilestone") else None,
         "parent": issue.get("parent"),
         "client": client,
         "list": "client" if client and settings.client_side else "dev",     # "dev": the Internal list

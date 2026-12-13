@@ -15,6 +15,11 @@ def transport(handler):
 TEAM = {"id": "t1", "key": "ENG", "name": "Engineering", "private": False}
 
 
+def milestones(*nodes):
+    return httpx.Response(200, json={"data": {"projectMilestones": {
+        "nodes": list(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
+
+
 def test_team_meta_paginates_labels_and_sends_raw_key():
     calls = []
 
@@ -22,6 +27,12 @@ def test_team_meta_paginates_labels_and_sends_raw_key():
         body = json.loads(request.content)
         calls.append(body)
         assert request.headers["authorization"] == "lin_key"
+        if "projectMilestones" in body["query"]:      # out of order, as Linear may send them
+            stone = lambda id, name, order, status, project="Globex": {
+                "id": id, "name": name, "targetDate": "2026-12-15" if id == "m2" else None, "sortOrder": order,
+                "status": status, "progress": 61.6 if id == "m2" else 0, "project": {"name": project}}
+            return milestones(stone("m3", "Launch", 3, "unstarted"), stone("m1", "Spec", 1, "done"),
+                              stone("m2", "Beta", 2, "overdue"), stone("m9", "Docs", 0.5, "unstarted", "Initech"))
         if "teams" in body["query"]:
             assert body["variables"] == {"key": "ENG", "group": "client"}
             return httpx.Response(200, json={"data": {
@@ -46,8 +57,13 @@ def test_team_meta_paginates_labels_and_sends_raw_key():
     meta = Linear("lin_key", transport=transport(handler)).team_meta("ENG", "client")
     assert [s["name"] for s in meta.states] == ["Backlog", "Todo"]
     assert [l["name"] for l in meta.client_labels] == ["acme", "Vandelay"]
-    assert meta.viewer_id == "me" and meta.viewer_name == "Ada Lovelace" and len(calls) == 5
+    assert meta.viewer_id == "me" and meta.viewer_name == "Ada Lovelace" and len(calls) == 6
     assert meta.projects == [{"id": "p1", "name": "Globex"}]
+    assert meta.milestones == {
+        "Initech": [{"id": "m9", "name": "Docs", "target_date": None, "progress": 0, "done": False, "next": True}],
+        "Globex": [{"id": "m1", "name": "Spec", "target_date": None, "progress": 0, "done": True, "next": False},
+                   {"id": "m2", "name": "Beta", "target_date": "2026-12-15", "progress": 62, "done": False, "next": True},
+                   {"id": "m3", "name": "Launch", "target_date": None, "progress": 0, "done": False, "next": False}]}
     assert meta.client_group == {"id": "g1", "color": "#f7c8c1", "team_id": None}
     assert meta.team == TEAM and meta.team_id == "t1"      # your team, as the list of card teams shows it
 
@@ -61,6 +77,8 @@ def test_team_meta_client_group_is_the_workspace_or_this_teams_group():
                     "teams": {"nodes": [{**TEAM, "states": {"nodes": []}}]}, "issueLabels": {"nodes": nodes}}})
             if "projects" in body["query"]:
                 return httpx.Response(200, json={"data": {"team": {"projects": {"nodes": []}}}})
+            if "projectMilestones" in body["query"]:
+                return milestones()
             return httpx.Response(200, json={"data": {"issueLabels": {
                 "nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
         return Linear("k", transport=transport(handler)).team_meta("ENG", "client").client_group
@@ -125,6 +143,8 @@ def test_team_meta_and_team_states_order_states_like_linear():
                 "issueLabels": {"nodes": []}}})
         if "projects" in body["query"]:
             return httpx.Response(200, json={"data": {"team": {"projects": {"nodes": []}}}})
+        if "projectMilestones" in body["query"]:
+            return milestones()
         if "states" in body["query"]:          # another team's statuses
             return httpx.Response(200, json={"data": {"team": {"states": states}}})
         return httpx.Response(200, json={"data": {"issueLabels": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}})

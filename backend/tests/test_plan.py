@@ -120,6 +120,31 @@ def test_plan_due_follows_the_macs_time_zone(db, monkeypatch):
     assert not plan.plan_due(db, datetime(2026, 11, 5, 13, 0, tzinfo=timezone.utc))  # 5 AM in LA, 8 AM in New York
 
 
+def test_milestones_pick_and_describe_issues():
+    s = load_settings()
+    today = date(2026, 11, 5)
+    stones = {"Globex": [
+        {"id": "m1", "name": "Spec", "target_date": "2026-10-01", "progress": 100, "done": True, "next": False},
+        {"id": "m2", "name": "Beta", "target_date": None, "progress": 40, "done": False, "next": True},
+        {"id": "m3", "name": "Launch", "target_date": "2026-11-06", "progress": 0, "done": False, "next": False},
+        {"id": "m4", "name": "Docs", "target_date": None, "progress": 0, "done": False, "next": False}]}
+
+    def in_milestone(ident, milestone, due=None):
+        from todohub.linear import shape_issue
+        i = make_issue(ident, ident, due=due)
+        i.update(project={"id": "p", "name": "Globex"}, projectMilestone={"id": "x", "name": milestone})
+        return shape_issue(i, s)
+
+    issues = [in_milestone("ENG-1", "Beta"), in_milestone("ENG-2", "Launch", due="2026-12-01"),
+              in_milestone("ENG-3", "Spec"), in_milestone("ENG-4", "Docs")]
+    picked = plan.candidates(issues, s.waiting_state, today, stones)
+    assert [i["identifier"] for i in picked] == ["ENG-2", "ENG-1"]     # Launch's target counts as ENG-2's due date
+    assert plan.issue_bits(picked[0], today, s.waiting_state, 0, stones)[:2] == [
+        "due 2026-12-01 (in 26 days)", 'milestone "Launch", target 2026-11-06 (in 1 day)']
+    assert plan.issue_bits(picked[1], today, s.waiting_state, 0, stones)[1] == 'milestone "Beta" (the project\'s next)'
+    assert plan.issue_bits(issues[2], today, s.waiting_state, 0, stones)[1] == 'milestone "Spec"'
+
+
 def test_candidates_and_section():
     s = load_settings()
     today = date(2026, 11, 5)
@@ -148,10 +173,10 @@ def test_candidates_and_section():
     assert "a follow-up: waiting on someone" in text
     assert "14:00–14:45 Globex review (external)" in text and "About 300 minutes are free for Ada" in text
     assert "0 of the 4 issues closed this week were client work" in text
-    assert "soon; the client/internal balance (target: 50% client); urgent" in text and "(client vs internal)" in text
-    assert "soon; the client/internal balance; urgent" in plan.section({**ctx, "target": None}, "Ada", False)
+    assert "next milestone; the client/internal balance (target: 50% client); urgent" in text and "(client vs internal)" in text
+    assert "next milestone; the client/internal balance; urgent" in plan.section({**ctx, "target": None}, "Ada", False)
     off = plan.section({**ctx, "client_side": False}, "Ada", False)
-    assert "soon; urgent and high priority" in off and "balance" not in off and "client vs" not in off
+    assert "next milestone; urgent and high priority" in off and "balance" not in off and "client vs" not in off
     assert "`summary`" in text and "`set_aside`" in text and "`recap`" in text and "[short label](IDENTIFIER)" in text
     assert "No wrap-up was saved for Wednesday." in text and "Closed Wednesday:\n  (none)" in text
     assert not re.search(r"(^|[.!?] )the user", plan.section(ctx, sweep.UNNAMED, False), re.M)   # no name saved yet

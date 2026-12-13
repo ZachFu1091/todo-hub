@@ -92,6 +92,7 @@ def add_candidate(
     possible_duplicate: str | None = None,
     asked_on: str | None = None,
     project: str | None = None,
+    milestone: str | None = None,
     category: Literal["code", "analysis", "model", "review", "meeting", "email", "writing", "admin"] | None = None,
     duplicate_advice: Literal["drop", "merge", "new"] | None = None,
     duplicate_reason: str | None = None,
@@ -141,6 +142,7 @@ def add_candidate(
         for on Monday" or "New ask: the Q2 numbers, not Q1".
     asked_on: waiting_on only: YYYY-MM-DD date of the ask; the follow-up date is counted from it.
     project: exactly one active Linear project name from the prompt's list, when one clearly fits.
+    milestone: with project only: one of that project's open milestones from the prompt's list, by name.
     team: only when the prompt lists teams: the key of the team the issue belongs in, by the prompt's team rule.
     team_reason: with team: one short sentence saying why, e.g. "It names the people you review".
     category: the kind of work: code (build/fix software), analysis (data, queries, audits, metrics),
@@ -155,7 +157,7 @@ def add_candidate(
         links=[l.model_dump() for l in links or []], steps=steps,
         subtasks=[s.model_dump() for s in subtasks or []],
         gmail_account=load_settings().gmail_account, asked_on=asked_on,
-        followup_days=load_settings().followup_days, project=project, category=category,
+        followup_days=load_settings().followup_days, project=project, milestone=milestone, category=category,
         duplicate_advice=duplicate_advice, duplicate_reason=duplicate_reason, reply_draft=reply_draft,
         sender=sender, channel=channel, team=team, team_reason=team_reason, max_cards=load_settings().max_cards,
     )

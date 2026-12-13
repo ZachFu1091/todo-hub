@@ -91,6 +91,10 @@ class FakeLinear:
         self.client_group = {"id": "g-client", "color": "#f7c8c1", "team_id": None}
         self.fail_label = False    # create_client_label raises
         self.projects = [{"id": "p-globex", "name": "Globex"}, {"id": "p-out", "name": "Improve our \"Forecast\" models"}]
+        self.milestones = {"Globex": [
+            {"id": "m-spec", "name": "Spec", "target_date": None, "progress": 100, "done": True, "next": False},
+            {"id": "m-beta", "name": "Beta", "target_date": "2026-11-06", "progress": 40, "done": False, "next": True},
+            {"id": "m-launch", "name": "Launch", "target_date": None, "progress": 0, "done": False, "next": False}]}
         self.team_list = [{"id": "team-eng", "key": "ENG", "name": "Engineering", "private": False},
                           {"id": "team-me", "key": "ME", "name": "Ada's tasks", "private": True},
                           {"id": "team-lead", "key": "LEAD", "name": "Leadership", "private": True},
@@ -126,7 +130,11 @@ class FakeLinear:
             viewer_id="me",
             viewer_name="Ada Lovelace",
             projects=list(self.projects),
+            milestones=dict(self.milestones),
         )
+
+    def my_milestones(self):
+        return dict(self.milestones)
 
     def teams(self):
         return list(self.team_list)
@@ -259,6 +267,10 @@ class FakeLinear:
         if "projectId" in changes:
             projects = self.team_meta(None, None).projects
             issue["project"] = next((p for p in projects if p["id"] == changes["projectId"]), None)
+        if "projectMilestoneId" in changes:
+            stones = [m for ms in self.milestones.values() for m in ms]
+            issue["projectMilestone"] = next(({"id": m["id"], "name": m["name"]} for m in stones
+                                              if m["id"] == changes["projectMilestoneId"]), None)
         labels = [l for l in issue["labels"]["nodes"] if l["id"] not in changes.get("removedLabelIds", [])]
         labels += [{"id": i, "name": i.removeprefix("l-"), "parent": {"id": "g-client", "name": "client"}}
                    for i in changes.get("addedLabelIds", [])]

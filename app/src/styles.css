@@ -1622,6 +1622,36 @@ details.more[open] > summary { margin-bottom: 10px; }
 .ll-item.hl { animation: hl-pulse 1.6s ease-out 1; animation-delay: calc(var(--elapsed, 0ms) * -1); }
 .ll-list .backlog-toggle { margin: 12px 0 0 12px; }
 
+/* ---- Milestones: a project's groups, a row's milestone, the sidebar's next one ------------------ */
+/* The diamond is Linear's milestone mark: done is filled with a tick, the next is tinted, late is red. */
+.ms-dia { display: inline-flex; flex: none; line-height: 0; color: var(--muted); }
+.ms-dia.ms-done { color: var(--good); }
+.ms-dia.ms-next { color: var(--accent); }
+.ms-dia.ms-late { color: var(--bad); }
+.ms-next-chip { flex: none; font-size: 11px; font-weight: 600; line-height: 16px; padding: 0 7px; border-radius: 999px; color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.ms-lead { width: 26px; height: 26px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.ms-group > h2 { gap: 8px; }
+/* The name keeps the first line; the date and counts go under it, so a long name still shows. */
+.ms-group:not(.ms-quiet) > h2 { flex-wrap: wrap; row-gap: 0; }
+.ms-group:not(.ms-quiet) > h2 .ll-sum { order: 10; flex-basis: 100%; padding-left: 34px; margin-top: -3px; }
+.ms-share { gap: 6px; font-variant-numeric: tabular-nums; }
+.ms-share .td-meter { width: 40px; }
+.ms-done-word { color: var(--s-done-ink); }
+/* A milestone that is done or holds none of your open issues: one quiet line. */
+.ll-group.ms-quiet { margin-top: 6px; }
+.ll-group.ms-quiet + .ll-group.ms-quiet { margin-top: 0; }
+.ll-group.ms-quiet > h2 { min-height: 26px; }
+.ms-quiet .ll-name { font-size: 13px; font-weight: 600; color: var(--muted); }
+.ms-quiet .ms-lead { height: 22px; }
+.ms-bit { display: inline-flex; align-items: center; gap: 4px; }
+/* The sidebar: the next milestone under the project's name, the date first. */
+.ms-side { display: flex; flex-direction: column; line-height: 1.25; }
+.ms-side-name, .ms-side-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-side-sub { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ms-side-sub .late { color: var(--bad); font-weight: 600; }
+.ms-side-sub .due-today { color: var(--warn-ink); }
+
 /* ---- Calendar: open issues by due day, as a list beside the pane (List) or a grid (Month) ------------ */
 /* The page fits the window: the head stays, and the work area scrolls inside it. */
 main.cal-main { height: 100vh; display: flex; flex-direction: column; }

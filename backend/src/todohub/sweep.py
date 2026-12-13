@@ -406,12 +406,28 @@ def team_field(settings: Settings, teams: list[dict], user: User) -> str:
     )
 
 
+def milestone_field(milestones: dict[str, list[dict]], projects: list[str]) -> str:
+    """The prompt's `milestone` field: the open milestones of each listed project, in Linear's order. Empty
+    when no listed project has one."""
+    def text(m: dict) -> str:
+        bits = (["next"] if m["next"] else []) + ([f"target {m['target_date']}"] if m["target_date"] else [])
+        return m["name"] + (f" ({', '.join(bits)})" if bits else "")
+    lines = [f"  - {p}: " + "; ".join(text(m) for m in milestones[p] if not m["done"])
+             for p in projects if any(not m["done"] for m in milestones.get(p, []))]
+    if not lines:
+        return ""
+    return ("\n- `milestone`: only with `project`, when that project has milestones: the one the task belongs to, by "
+            "its exact name; otherwise leave it empty. Work that the next milestone needs goes in the next milestone. "
+            "The open milestones, in order:\n" + "\n".join(lines))
+
+
 def issue_lines(issues: list[dict]) -> str:
-    """The open issues as prompt lines, with their client and project."""
+    """The open issues as prompt lines, with their client, project and milestone."""
     return "\n".join(
         f"  - {i['identifier']}: {i['title']}"
         + (f"  [client: {i['client']}]" if i.get("client") else "")
         + (f"  [project: {i['project']}]" if i.get("project") else "")
+        + (f"  [milestone: {i['milestone']}]" if i.get("milestone") else "")
         for i in issues
     ) or "  (none)"
 
@@ -423,7 +439,7 @@ def build_prompt(settings: Settings, user: User, since: datetime, client_labels:
                  read_calendar: bool = True, muted: list[dict] | None = None,
                  plan_section: str | None = None, wrapup_section: str | None = None,
                  note_section: str | None = None, replied: list[dict] | None = None,
-                 teams: list[dict] | None = None) -> str:
+                 teams: list[dict] | None = None, milestones: dict[str, list[dict]] | None = None) -> str:
     template = Template(resources.files("todohub").joinpath("sweep_prompt.md").read_text())
     now = datetime.now(timezone.utc)
     issues = issue_lines(prompt_issues(open_issues))
@@ -438,6 +454,7 @@ def build_prompt(settings: Settings, user: User, since: datetime, client_labels:
         client_labels=", ".join(client_labels) or "(no client labels loaded)",
         client_rule=client_rule(settings),
         projects=", ".join(projects or []) or "(no projects loaded)",
+        milestone_field=milestone_field(milestones or {}, projects or []),
         team_field=team_field(settings, teams or [], user),
         open_issues=issues,
         pending=queue,
@@ -588,10 +605,12 @@ def refresh_linear_context(settings: Settings, db: DB) -> list[dict]:
         db.set_meta("viewer_name", meta.viewer_name)
         db.set_meta("client_labels", [l["name"] for l in meta.client_labels])
         db.set_meta("projects", [p["name"] for p in meta.projects])
+        db.set_meta("milestones", meta.milestones)
         slim = [
             {"identifier": i["identifier"], "title": i["title"],
              "client": client_label_of(i, settings.client_label_group),
              "project": i["project"]["name"] if i.get("project") else None,
+             "milestone": i["projectMilestone"]["name"] if i.get("projectMilestone") else None,
              "state_type": (i.get("state") or {}).get("type"), "updated_at": i.get("updatedAt"),
              "due_date": i.get("dueDate"), "url": i.get("url"), "created_at": i.get("createdAt")}
             for i in issues
@@ -758,7 +777,7 @@ def run_sweep(settings: Settings, trigger: str = "manual", only: str | None = No
                               db.list_candidates("pending"), db.recent_decisions(),
                               db.watched_issues([i["identifier"] for i in open_issues]),
                               db.get_meta("projects", []), mentions, sinces, read_calendar=read_calendar,
-                              replied=replied, teams=db.get_meta("teams", []),
+                              replied=replied, teams=db.get_meta("teams", []), milestones=db.get_meta("milestones", {}),
                               muted=db.list_mutes(),
                               plan_section=plan.section(plan_ctx, user.first_name, agenda_from_this_run) if plan_ctx else None,
                               wrapup_section=wrapup.section(wrap_ctx, user.first_name) if wrap_ctx else None,
@@ -910,7 +929,8 @@ def run_wrapup(settings: Settings) -> dict:
 
 
 def build_capture_prompt(settings: Settings, user: User, text: str, client_labels: list[str], open_issues: list[dict],
-                         projects: list[str] | None = None, teams: list[dict] | None = None) -> str:
+                         projects: list[str] | None = None, teams: list[dict] | None = None,
+                         milestones: dict[str, list[dict]] | None = None) -> str:
     template = Template(resources.files("todohub").joinpath("capture_prompt.md").read_text())
     issues = issue_lines(open_issues)
     return template.substitute(
@@ -920,6 +940,7 @@ def build_capture_prompt(settings: Settings, user: User, text: str, client_label
         client_labels=", ".join(client_labels) or "(no client labels loaded)",
         client_rule=client_rule(settings),
         projects=", ".join(projects or []) or "(no projects loaded)",
+        milestone_field=milestone_field(milestones or {}, projects or []).replace("\n", "\n   "),
         team_field=team_field(settings, teams or [], user).replace("\n", "\n   "),      # a field of step 3
         open_issues=issues,
     )
@@ -934,7 +955,7 @@ def run_capture(settings: Settings, text: str) -> dict:
         open_issues = refresh_linear_context(settings, db)
         user = run_user(settings, db)
         prompt = build_capture_prompt(settings, user, text, db.get_meta("client_labels", []), open_issues,
-                                      db.get_meta("projects", []), db.get_meta("teams", []))
+                                      db.get_meta("projects", []), db.get_meta("teams", []), db.get_meta("milestones", {}))
         out = _invoke_claude(settings, run_id, prompt, log_path, f"capture {run_id}")
         added = db.count_candidates_for_run(run_id)
         status, error = out["status"], out["error"]

@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS candidates (
     target_issue       TEXT,                  -- close/comment: the Linear identifier it acts on
     comment            TEXT,                  -- comment: the proposed update
     project            TEXT,                  -- suggested Linear project name
+    milestone          TEXT,                  -- suggested milestone of that project, by name
     snooze_until       TEXT,                  -- hidden from the Inbox until this date (YYYY-MM-DD)
     category           TEXT,                  -- task type: code | analysis | model | review | meeting | email | writing | admin
     linear_identifier  TEXT,
@@ -116,11 +117,11 @@ WRAPUP_TRIGGERS = ("wrapup",)
 NOTE_TRIGGERS = ("note",)
 CANDIDATE_FIELDS = (
     "id", "run_id", "source", "source_id", "source_url", "title", "signal", "why", "excerpt", "who",
-    "client_label", "new_client_label", "due_date", "priority", "possible_duplicate", "links", "steps", "subtasks", "status", "drop_reason", "kind", "target_issue", "comment", "project", "snooze_until", "category",
+    "client_label", "new_client_label", "due_date", "priority", "possible_duplicate", "links", "steps", "subtasks", "status", "drop_reason", "kind", "target_issue", "comment", "project", "milestone", "snooze_until", "category",
     "duplicate_advice", "duplicate_reason", "reply_draft", "sender", "channel", "handled", "team_key", "team_reason",
     "linear_identifier", "linear_url", "replied", "delegate", "created_at", "decided_at",
 )
-EDITABLE_FIELDS = ("title", "client_label", "due_date", "priority", "why", "steps", "subtasks", "comment", "project",
+EDITABLE_FIELDS = ("title", "client_label", "due_date", "priority", "why", "steps", "subtasks", "comment", "project", "milestone",
                    "category", "reply_draft")
 JSON_FIELDS = ("links", "steps", "subtasks")
 # Columns added after the first release, so an existing queue is upgraded in place.
@@ -132,6 +133,7 @@ MIGRATIONS = {
     "target_issue": "ALTER TABLE candidates ADD COLUMN target_issue TEXT",
     "comment": "ALTER TABLE candidates ADD COLUMN comment TEXT",
     "project": "ALTER TABLE candidates ADD COLUMN project TEXT",
+    "milestone": "ALTER TABLE candidates ADD COLUMN milestone TEXT",
     "snooze_until": "ALTER TABLE candidates ADD COLUMN snooze_until TEXT",
     "category": "ALTER TABLE candidates ADD COLUMN category TEXT",
     # What an approval did in Linear (JSON), so it can be undone.
@@ -380,9 +382,9 @@ class DB:
             cur = c.execute(
                 "INSERT OR IGNORE INTO candidates (run_id, source, source_id, source_url, title, title_key, signal, "
                 "why, excerpt, who, client_label, new_client_label, due_date, priority, possible_duplicate, links, steps, "
-                "subtasks, kind, target_issue, comment, project, category, duplicate_advice, duplicate_reason, reply_draft, "
+                "subtasks, kind, target_issue, comment, project, milestone, category, duplicate_advice, duplicate_reason, reply_draft, "
                 "sender, channel, team_key, team_reason, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id, f["source"], f["source_id"], f.get("source_url"), f["title"], key, f["signal"],
                     f.get("why"), f.get("excerpt"), f.get("who"), f.get("client_label"),
@@ -390,7 +392,7 @@ class DB:
                     int(f.get("priority") or 0), f.get("possible_duplicate"),
                     json.dumps(f.get("links") or []), json.dumps(f.get("steps") or []),
                     json.dumps(f.get("subtasks") or []),
-                    f.get("kind") or "task", f.get("target_issue"), f.get("comment"), f.get("project"),
+                    f.get("kind") or "task", f.get("target_issue"), f.get("comment"), f.get("project"), f.get("milestone"),
                     f.get("category"), f.get("duplicate_advice"), f.get("duplicate_reason"),
                     f.get("reply_draft"), f.get("sender"), f.get("channel"), f.get("team_key"), f.get("team_reason"),
                     now_iso(),

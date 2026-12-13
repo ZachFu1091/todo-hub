@@ -25,7 +25,7 @@ import type { Moon } from "./moons";
 import type { Box as SkyBox, SkyDay } from "./sky";
 
 applyTheme();
-import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Run, Source, Star, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
+import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Milestone, Run, Source, Star, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
 
 type Tab = "inbox" | "today" | "client" | "dev" | "calendar" | "pulls" | "insights" | "settings";
 
@@ -599,6 +599,7 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
     if ("title" in change) before.title = issue.title;
     if ("client" in change) before.client = issue.client;
     if ("project" in change) before.project = issue.project;
+    if ("project" in change || "milestone" in change) before.milestone = issue.milestone;     // a project change clears it
     if ("description" in change && "description" in issue) before.description = issue.description;
     const what = "state_id" in change ? `moved to ${status?.name ?? updated.state.name}`
       : "priority" in change ? `priority set to ${priorityName(updated.priority)}`
@@ -607,6 +608,7 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
       : "client" in change ? `moved to ${updated.client ?? "Internal"}`
         + ("project" in change ? `, project ${updated.project ? `set to ${updated.project}` : "cleared"}` : "")
       : "project" in change ? (updated.project ? `project set to ${updated.project}` : "project cleared")
+      : "milestone" in change ? (updated.milestone ? `milestone set to ${updated.milestone}` : "milestone cleared")
       : updated.due_date ? `due ${dayAndDate(updated.due_date)}${issue.due_date ? ` · was ${dayAndDate(issue.due_date)}` : ""}` : "due date cleared";
     offerUndo(`${issue.identifier} ${what}`, `${issue.identifier} change reverted`, async () => {
       const restored = await api.editIssue(issue.id, before);
@@ -1810,7 +1812,13 @@ function candidateCardBody(c: Candidate): HTMLElement {
         if (v === NEW_CLIENT) delete d.client_label; else d.client_label = v;
         render();          // the box, the button and the list chip follow the pick
       }, team?.private ? null : c.new_client_label, `client-${c.id}`),
-      showFields && !team && projectSelect(val("project") ?? null, newClient ?? val("client_label") ?? null, (v) => { d.project = v; }),
+      showFields && !team && projectSelect(val("project") ?? null, newClient ?? val("client_label") ?? null, (v) => {
+        d.project = v;
+        d.milestone = null;      // a milestone belongs to one project
+        render();                // the milestone select follows the pick
+      }, `project-${c.id}`),
+      showFields && !team && milestonesOf(val("project") ?? null).length > 0
+        && milestoneSelect(val("project") ?? null, val("milestone") ?? null, (v) => { d.milestone = v; }, `milestone-${c.id}`),
       showFields && priorityPill(val("priority") ?? 0, (v) => { d.priority = v; }),
       showFields && c.kind === "waiting" && h("span", { class: "muted small" }, "Follow up"),
       // A task with no date shows the date approve gives it (today, unless Settings says none). A cleared field stays empty.
@@ -1915,7 +1923,8 @@ function inboxItem(c: Candidate, on: boolean): HTMLElement {
  *  status, ID, the other field (project on Client, client on Dev), priority, due date and slips.
  *  Click to read it in the pane; the star adds it to Today. */
 /** A row in Client, Dev and Calendar. ``due``: show the due date (Calendar shows it in the group heading instead). */
-function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField: "client" | "project" | null, nested = false, due = true): HTMLElement {
+function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField: "client" | "project" | "milestone" | null,
+  nested = false, due = true): HTMLElement {
   const today = localToday();
   const on = state.listSel[kind] === i.id;
   const picked = state.today.some((t) => t.issue_id === i.id);
@@ -1924,9 +1933,14 @@ function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField:
     h("span", { class: "ll-status" }, h("span", { class: `sdot ${statusClass(i.state)}` }), i.state.name), i.identifier];
   // The field the list isn't grouped by; none in a project's view (grouped by client, one project).
   // Calendar groups by day: the client, else the project.
-  const other = showGroupField === "client" ? i.project : showGroupField === "project" ? i.client
+  const other = showGroupField === "client" ? i.project : showGroupField === "project" || showGroupField === "milestone" ? i.client
     : kind === "calendar" ? i.client ?? i.project : null;
   if (other) bits.push(other);
+  // A project's page by status names each row's milestone.
+  if (showGroupField === "project" && kind === "dev" && state.pickedProject && i.milestone) {
+    const m = milestonesOf(i.project).find((x) => x.name === i.milestone);
+    bits.push(h("span", { class: "ms-bit" }, diamond(m ? milestoneKind(m) : "open", 10), i.milestone));
+  }
   const tag = priorityTag(i.priority);
   if (tag) bits.push(tag);
   if (i.due_date && due) bits.push(i.due_date < today ? h("span", { class: "late" }, dueLabel(i.due_date, today).replace("overdue", "late"))
@@ -2480,6 +2494,8 @@ function issueFields(i: Issue): HTMLElement[] {
         : { client: v }), null, "pane-client")),
     h("label", { class: "field-label" }, h("span", {}, "Project"),
       projectSelect(i.project, i.client, (v) => void editIssue(i, { project: v }), "pane-project")),
+    ...(milestonesOf(i.project).length ? [h("label", { class: "field-label" }, h("span", {}, "Milestone"),
+      milestoneSelect(i.project, i.milestone, (v) => void editIssue(i, { milestone: v }), "pane-milestone"))] : []),
   ];
 }
 
@@ -3632,18 +3648,122 @@ function listView(kind: "client" | "dev"): HTMLElement {
 }
 
 // ---- one project, from the sidebar ----------------------------------------------------------------
+/** A project's header; with milestones, By milestone · By status tabs, which share Internal's choice. */
 function projectHead(name: string, filter: HTMLElement): HTMLElement {
   const issues = state.issues.filter((i) => i.project === name && isOpen(i));
   const client = issues.filter((i) => i.list === "client").length;
+  const tab = (id: "group" | "status", label: string) => ({ id, label, on: state.listLayout.dev === id, select: () => setLayout("dev", id) });
   return pageHead(name, {
     sub: state.issuesLoaded ? `${issues.length} open${client ? ` · ${client} client, ${issues.length - client} internal` : ""}` : "",
+    ...(milestonesOf(name).length ? { label: "Group by", tabs: [tab("group", "By milestone"), tab("status", "By status")] } : {}),
     right: filter });
 }
 
-/** Every issue in one project, Client and Dev together, grouped by status like the By status
- *  view; each row names its client. */
+/** Every issue in one project, Client and Dev together, by milestone when the project has some, else
+ *  grouped by status like the By status view; each row names its client. */
 function projectView(name: string): HTMLElement {
-  return statusView("dev", (i) => i.project === name);
+  const milestones = milestonesOf(name);
+  return milestones.length && state.listLayout.dev === "group" ? milestoneView(name, milestones)
+    : statusView("dev", (i) => i.project === name);
+}
+
+// ---- milestones -----------------------------------------------------------------------------
+type MilestoneKind = "done" | "late" | "next" | "open" | "none";
+
+/** The project's milestones in Linear's order; Linear sends them for the projects of your open issues. */
+function milestonesOf(project: string | null): Milestone[] {
+  return (project && state.meta?.milestones[project]) || [];
+}
+
+function milestoneKind(m: Milestone | null): MilestoneKind {
+  return !m ? "none" : m.done ? "done" : m.target_date && m.target_date < localToday() ? "late" : m.next ? "next" : "open";
+}
+
+const DIAMOND = "M8 1.6 14.4 8 8 14.4 1.6 8z";
+
+/** Linear's milestone mark: filled with a tick when done, tinted when next, dashed for No milestone. */
+function diamond(kind: MilestoneKind, px: number): HTMLElement {
+  const line = { stroke: "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" };
+  return h("span", { class: `ms-dia ms-${kind}` }, svg("svg", { viewBox: "0 0 16 16", width: px, height: px, "aria-hidden": "true" },
+    kind === "done"
+      ? svg("path", { d: DIAMOND, fill: "currentColor" })
+      : svg("path", { d: DIAMOND, fill: "currentColor", "fill-opacity": kind === "next" ? 0.18 : 0, ...line,
+        ...(kind === "none" ? { "stroke-dasharray": "2.2 2" } : {}) }),
+    kind === "done" ? svg("path", { d: "M5.4 8.1 7.2 9.9 10.7 6.3", fill: "none", ...line, style: "stroke: var(--surface)", "stroke-linecap": "round" }) : ""));
+}
+
+/** Days from today to ``day``; negative once it is past. */
+function daysTo(day: string): number {
+  return Math.round((Date.parse(day) - Date.parse(localToday())) / 864e5);
+}
+
+/** "Dec 15"; red with how late once past, amber when 3 days away or closer. */
+function milestoneDate(m: Milestone): Node | string {
+  if (!m.target_date) return "";
+  const d = daysTo(m.target_date);
+  const day = shortDay(m.target_date);
+  return m.done ? day
+    : d < 0 ? h("span", { class: "late" }, `${day}, ${-d} day${d === -1 ? "" : "s"} late`)
+    : d <= 3 ? h("span", { class: "due-today" }, d === 0 ? `${day}, today` : `${day}, in ${d} day${d === 1 ? "" : "s"}`)
+    : day;
+}
+
+/** A milestone's heading: the diamond, the name (and Next), the date and counts, then the rule
+ *  to its progress from Linear (or Done). */
+function milestoneHead(m: Milestone | null, list: Issue[]): HTMLElement {
+  const late = list.filter((i) => i.due_date && i.due_date < localToday()).length;
+  const sum = h("span", { class: "ll-sum" });
+  [m ? milestoneDate(m) : "", m && !m.done && !list.length ? "none of yours" : "", list.length ? `${list.length} open` : "",
+    late ? h("span", { class: "late" }, `${late} late`) : ""]
+    .filter((x) => x !== "").forEach((x, n) => { if (n) sum.append(" · "); sum.append(x); });
+  return h("h2", {}, h("span", { class: "ms-lead" }, diamond(milestoneKind(m), list.length ? 16 : 13)),
+    h("span", { class: "ll-name", title: m?.name ?? "" }, m?.name ?? "No milestone"),
+    m?.next ? h("span", { class: "ms-next-chip", title: "The first milestone that is not done" }, "Next") : "",
+    sum, h("span", { class: "ll-rule", "aria-hidden": "true" }),
+    !m ? "" : m.done ? h("span", { class: "group-action ms-done-word" }, "Done")
+      : h("span", { class: "group-action td-share ms-share", title: `${m.progress}% done in Linear: everyone's issues, started ones in part` },
+        `${m.progress}%`, h("span", { class: "td-meter", "aria-hidden": "true" }, h("i", { style: `width: ${m.progress}%` }))));
+}
+
+/** One project by milestone: a group per milestone in Linear's order, then No milestone. A milestone
+ *  that is done or holds none of your open issues is one quiet line, so the whole path stays in view. */
+function milestoneView(project: string, milestones: Milestone[]): HTMLElement {
+  if (!state.issuesLoaded) return h("div", { class: "empty" }, h("p", { class: "muted" }, "Loading from Linear…"));
+  const items = state.issues.filter((i) => i.project === project && isOpen(i) && matches(i));
+  if (!items.length) return h("div", { class: "empty" }, h("p", {}, state.filter ? "No issues match the filter." : "No open issues."));
+  const shown = items.filter((i) => state.showBacklog || i.state.type !== "backlog");
+  const known = new Set(milestones.map((m) => m.name));
+  const groups = [
+    ...milestones.map((m) => ({ m, list: shown.filter((i) => i.milestone === m.name) })),
+    // shortcut: an issue in a milestone newer than the loaded list shows here until the list reloads.
+    { m: null, list: shown.filter((i) => !i.milestone || !known.has(i.milestone)) },
+  ].filter((g) => g.list.length || (g.m && !state.filter));      // a filter hides the quiet lines
+  groups.forEach((g) => g.list.sort(sortIssues));
+  return listWithPane("dev", [
+    ...groups.map(({ m, list }) => h("section", { class: `ll-group ms-group${list.length ? "" : " ms-quiet"}` },
+      milestoneHead(m, list), ...list.map((i) => listItem("dev", i, "milestone")))),
+    backlogToggle(items.length - shown.length),
+  ], groups.flatMap((g) => g.list));
+}
+
+/** The project's milestones that are not done, then No milestone. A done one is listed only as the value. */
+function milestoneSelect(project: string | null, value: string | null, onChange: (v: string | null) => void, focusKey: string) {
+  const listed = milestonesOf(project).filter((m) => !m.done || m.name === value);
+  const extra = value && !listed.some((m) => m.name === value) ? value : null;
+  const title = (v: string | null) => v ? `Milestone: ${v}` : "Milestone";
+  return quietSelect(h("select", {
+    class: "milestone", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
+    onchange: (e: Event) => {
+      const select = e.target as HTMLSelectElement;
+      select.title = title(select.value || null);
+      onChange(select.value || null);
+    },
+  },
+    extra ? h("option", { value: extra, selected: true }, extra) : "",
+    ...listed.map((m) => h("option", { value: m.name, selected: m.name === value },
+      [m.name, m.target_date ? shortDay(m.target_date) : "", m.next ? "next" : ""].filter(Boolean).join(" · "))),
+    h("option", { value: "", selected: !value }, "No milestone"),
+  ) as HTMLSelectElement);
 }
 
 // ---- by status ------------------------------------------------------------------------------
@@ -3676,11 +3796,15 @@ function statusView(kind: "client" | "dev", only?: (i: Issue) => boolean): HTMLE
       groupHead(s.name, h("span", { class: `sdot ll-dot ${statusClass(s)}` }), list),
       ...list.map((i) => listItem(kind, i, field)),
     )),
-    backlog.length > 0 ? h("button", {
-      class: "ghost small-btn backlog-toggle", "aria-pressed": String(state.showBacklog),
-      onclick: () => { state.showBacklog = !state.showBacklog; render(); },
-    }, state.showBacklog ? "Hide backlog" : `Show backlog (${backlog.length})`) : "",
+    backlogToggle(backlog.length),
   ], shown);
+}
+
+function backlogToggle(backlog: number): HTMLElement | "" {
+  return backlog > 0 ? h("button", {
+    class: "ghost small-btn backlog-toggle", "aria-pressed": String(state.showBacklog),
+    onclick: () => { state.showBacklog = !state.showBacklog; render(); },
+  }, state.showBacklog ? "Hide backlog" : `Show backlog (${backlog})`) : "";
 }
 
 function setLayout(kind: "client" | "dev", layout: "group" | "status") {
@@ -4033,14 +4157,24 @@ function renderHeader() {
         }, state.allClients ? "Show fewer" : `+ ${clients.length - SIDEBAR_CLIENTS} more`)) : "",
       projects.length > 0 ? h("div", { class: "side-group" }, "Projects") : "",
       projects.length > 0 ? h("div", { class: "side-clients" },
-        ...shownProjects.map((p) => h("button", {
+        ...shownProjects.map((p) => {
+          const next = milestonesOf(p.name).find((m) => m.next);
+          const nextDay = next?.target_date ? shortDay(next.target_date) : "";
+          const days = next?.target_date ? daysTo(next.target_date) : null;
+          return h("button", {
           class: `client-link${state.tab === "dev" && state.pickedClient === p.name ? " active" : ""}`,
-          title: `${p.name}: ${p.open} open${p.late ? `, ${p.late} overdue` : ""}`,
+          title: `${p.name}: ${p.open} open${p.late ? `, ${p.late} overdue` : ""}${next ? `. Next milestone: ${next.name}${nextDay ? `, ${nextDay}` : ""}` : ""}`,
           "data-focus": `project:${p.name}`, onclick: () => pickProject(p.name),
         }, h("span", { class: "proj-mark", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()),
-          h("span", { class: "client-name" }, p.name),
+          // The next milestone under the name: the date first, so a long name doesn't hide it.
+          next ? h("span", { class: "client-name ms-side" }, h("span", { class: "ms-side-name" }, p.name),
+            h("span", { class: "ms-side-sub" }, ...(days !== null ? [h("span", {
+              class: days < 0 ? "late" : days <= 3 ? "due-today" : "" }, nextDay), " · "] : []),
+            next.name))
+            : h("span", { class: "client-name" }, p.name),
           p.late ? h("span", { class: "client-hint late" }, `${p.late} late`)
-            : h("span", { class: "client-hint" }, String(p.open)))),
+            : h("span", { class: "client-hint" }, String(p.open)));
+        }),
         projects.length > SIDEBAR_CLIENTS && h("button", {
           class: "client-link more", "data-focus": "more-projects", onclick: () => { state.allProjects = !state.allProjects; renderHeader(); },
         }, state.allProjects ? "Show fewer" : `+ ${projects.length - SIDEBAR_CLIENTS} more`)) : ""),

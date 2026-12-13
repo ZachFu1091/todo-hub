@@ -151,9 +151,9 @@ def test_edit_issue_client_swaps_only_the_client_label(env):
 def test_edit_issue_project(env):
     client, _, fake, _ = env
     r = client.patch("/api/issues/id-ENG-2", json={"project": "Globex"})
-    assert fake.updated[-1] == ("id-ENG-2", {"projectId": "p-globex"}) and r.json()["project"] == "Globex"
+    assert fake.updated[-1] == ("id-ENG-2", {"projectId": "p-globex", "projectMilestoneId": None}) and r.json()["project"] == "Globex"
     client.patch("/api/issues/id-ENG-2", json={"project": None})
-    assert fake.updated[-1] == ("id-ENG-2", {"projectId": None})
+    assert fake.updated[-1] == ("id-ENG-2", {"projectId": None, "projectMilestoneId": None})
     r = client.patch("/api/issues/id-ENG-2", json={"project": "Old thing"})
     assert r.status_code == 400 and r.json()["error"] == "No open project 'Old thing' in Linear"
     assert len(fake.updated) == 2
@@ -172,16 +172,33 @@ def test_post_and_delete_comment(env):
     assert len(fake.comments) == 1
 
 
-def test_add_sub_issue_takes_the_parents_client_project_and_priority(env):
+def test_edit_issue_milestone(env):
     client, _, fake, _ = env
-    fake.issues[0].update(priority=2, project={"id": "p-globex", "name": "Globex"})
+    fake.issues[1]["project"] = {"id": "p-globex", "name": "Globex"}
+    r = client.patch("/api/issues/id-ENG-2", json={"milestone": "Beta"})
+    assert fake.updated[-1] == ("id-ENG-2", {"projectMilestoneId": "m-beta"}) and r.json()["milestone"] == "Beta"
+    client.patch("/api/issues/id-ENG-2", json={"milestone": None})
+    assert fake.updated[-1] == ("id-ENG-2", {"projectMilestoneId": None})
+    client.patch("/api/issues/id-ENG-1", json={"project": "Globex", "milestone": "Launch"})
+    assert fake.updated[-1] == ("id-ENG-1", {"projectId": "p-globex", "projectMilestoneId": "m-launch"})
+    r = client.patch("/api/issues/id-ENG-1", json={"milestone": "Beta"})      # ENG-1 has no project
+    assert r.status_code == 400 and r.json()["error"] == "No milestone 'Beta' in Linear"
+    r = client.patch("/api/issues/id-ENG-2", json={"milestone": "Nope"})
+    assert r.status_code == 400 and r.json()["error"] == "No Globex milestone 'Nope' in Linear"
+    assert len(fake.updated) == 3
+
+
+def test_add_sub_issue_takes_the_parents_client_project_milestone_and_priority(env):
+    client, _, fake, _ = env
+    fake.issues[0].update(priority=2, project={"id": "p-globex", "name": "Globex"},
+                          projectMilestone={"id": "m-beta", "name": "Beta"})
     r = client.post("/api/issues/id-ENG-1/sub-issues", json={"title": " Check the CSV "})
     assert r.status_code == 200, r.text
     assert r.json()["parent"]["id"] == "id-ENG-1"
     assert fake.created[-1] == {
         "team_id": "team-eng", "title": "Check the CSV", "description": "Part of ENG-1: Rebin Globex grades",
         "assignee_id": "me", "state_id": "s-Todo", "priority": 2, "due_date": None,
-        "label_ids": ["l-Globex"], "parent_id": "id-ENG-1", "project_id": "p-globex",
+        "label_ids": ["l-Globex"], "parent_id": "id-ENG-1", "project_id": "p-globex", "project_milestone_id": "m-beta",
     }
     # a Dev parent without a project: no labels, no project
     client.post("/api/issues/id-ENG-2/sub-issues", json={"title": "Read the logs"})
@@ -436,6 +453,24 @@ def test_project_suggestion_flows_to_linear(env):
     client.post(f"/api/candidates/{cid}/approve")
     assert [c["project_id"] for c in fake.created] == ["p-globex", "p-globex"]
     assert "Globex" in client.get("/api/meta").json()["projects"]
+
+
+def test_milestone_suggestion_flows_to_linear(env):
+    client, db, fake, _ = env
+    assert client.get("/api/meta").json()["milestones"]["Globex"][1]["next"]      # also caches them for the cards
+    db.set_meta("open_issues", [])
+    cid = seed(db, project="Globex", milestone="beta", subtasks=[{"title": "Pull leads"}])
+    assert db.get_candidate(cid)["milestone"] == "Beta"
+    assert client.patch(f"/api/candidates/{cid}", json={"milestone": "Nope"}).status_code == 400
+    assert client.patch(f"/api/candidates/{cid}", json={"milestone": "Launch"}).status_code == 200
+    client.post(f"/api/candidates/{cid}/approve")
+    assert [c["project_milestone_id"] for c in fake.created] == ["m-launch", "m-launch"]
+    # The sweep leaves out a done milestone and one without the project; a project change clears it.
+    assert db.get_candidate(seed(db, source_id="C1:2.0", project="Globex", milestone="Spec"))["milestone"] is None
+    assert db.get_candidate(seed(db, source_id="C1:3.0", milestone="Beta"))["milestone"] is None
+    cid = seed(db, source_id="C1:4.0", project="Globex", milestone="Beta")
+    client.patch(f"/api/candidates/{cid}", json={"project": None})
+    assert db.get_candidate(cid)["milestone"] is None
 
 
 def test_new_project_is_created_once_and_can_be_picked(env):
