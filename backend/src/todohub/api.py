@@ -7,6 +7,7 @@ request must then carry it in the X-TodoHub-Token header.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import secrets
@@ -53,6 +54,8 @@ PULLS_TTL_SECONDS = 300       # a read takes GitHub about 20 points and 5 to 8 s
 TODAY_MAX = 30                # issues on a day's Today list at most
 SOURCE_NAMES = {"slack": "Slack message", "gmail": "Email", "grain": "Grain meeting", "calendar": "Calendar event",
                 "hubspot": "HubSpot", "manual": "Link"}
+
+log = logging.getLogger("todohub.api")
 
 
 class SubtaskIn(BaseModel):
@@ -812,7 +815,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             changes["milestone"] = None         # a milestone belongs to one project
         if changes.get("milestone"):
             project = changes.get("project", c["project"])
-            if changes["milestone"] not in [x["name"] for x in db.get_meta("milestones", {}).get(project or "", [])]:
+            if changes["milestone"] not in [x["name"] for x in db.get_meta("milestones", {}).get(project or "", []) if not x["done"]]:
                 raise HTTPException(400, f"Unknown milestone {changes['milestone']!r} for project {project!r}")
         return db.update_candidate(cid, **changes)
 
@@ -932,7 +935,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                     db.update_candidate(other["id"], client_label=label["name"])
         project_id = next((p["id"] for p in m.projects if p["name"] == c.get("project")), None)
         milestone_id = next((x["id"] for x in m.milestones.get(c.get("project") or "", [])
-                             if x["name"] == c.get("milestone")), None)
+                             if x["name"] == c.get("milestone")), None) if project_id else None
         # A priority picked in the card wins, even "No priority" (0).
         chosen_priority = edit.priority if "priority" in edit.model_fields_set else None
         priority = chosen_priority if chosen_priority is not None else (c["priority"] or settings.default_priority)
@@ -1743,8 +1746,12 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             current = l.get_issue(issue_id) if "client" in fields or "stateId" in changes or milestone_only else {}
             if "milestone" in fields:
                 project = (current.get("project") or {}).get("name") if milestone_only else edit.project
-                changes["projectMilestoneId"] = id_by_name(team_meta().milestones.get(project or "", []),
-                                                           edit.milestone, f"{project} milestone" if project else "milestone")
+                milestones = team_meta().milestones.get(project or "", [])
+                if milestone_only or edit.milestone is None or any(x["name"] == edit.milestone for x in milestones):
+                    changes["projectMilestoneId"] = id_by_name(milestones, edit.milestone,
+                                                               f"{project} milestone" if project else "milestone")
+                else:      # an Undo to a project whose milestones left the list: the project still goes back
+                    log.warning("No milestone %r in %r for %s; set the project only", edit.milestone, project, issue_id)
             if "stateId" in changes:
                 changes["stateId"] = team_status(l, current, changes["stateId"])
             # A client change swaps the label in the client group and keeps every other label.

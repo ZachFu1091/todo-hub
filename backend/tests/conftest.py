@@ -268,8 +268,8 @@ class FakeLinear:
             projects = self.team_meta(None, None).projects
             issue["project"] = next((p for p in projects if p["id"] == changes["projectId"]), None)
         if "projectMilestoneId" in changes:
-            stones = [m for ms in self.milestones.values() for m in ms]
-            issue["projectMilestone"] = next(({"id": m["id"], "name": m["name"]} for m in stones
+            every = [m for ms in self.milestones.values() for m in ms]
+            issue["projectMilestone"] = next(({"id": m["id"], "name": m["name"]} for m in every
                                               if m["id"] == changes["projectMilestoneId"]), None)
         labels = [l for l in issue["labels"]["nodes"] if l["id"] not in changes.get("removedLabelIds", [])]
         labels += [{"id": i, "name": i.removeprefix("l-"), "parent": {"id": "g-client", "name": "client"}}

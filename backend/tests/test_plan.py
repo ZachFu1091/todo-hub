@@ -123,7 +123,7 @@ def test_plan_due_follows_the_macs_time_zone(db, monkeypatch):
 def test_milestones_pick_and_describe_issues():
     s = load_settings()
     today = date(2026, 11, 5)
-    stones = {"Globex": [
+    milestones = {"Globex": [
         {"id": "m1", "name": "Spec", "target_date": "2026-10-01", "progress": 100, "done": True, "next": False},
         {"id": "m2", "name": "Beta", "target_date": None, "progress": 40, "done": False, "next": True},
         {"id": "m3", "name": "Launch", "target_date": "2026-11-06", "progress": 0, "done": False, "next": False},
@@ -137,12 +137,12 @@ def test_milestones_pick_and_describe_issues():
 
     issues = [in_milestone("ENG-1", "Beta"), in_milestone("ENG-2", "Launch", due="2026-12-01"),
               in_milestone("ENG-3", "Spec"), in_milestone("ENG-4", "Docs")]
-    picked = plan.candidates(issues, s.waiting_state, today, stones)
+    picked = plan.candidates(issues, s.waiting_state, today, milestones)
     assert [i["identifier"] for i in picked] == ["ENG-2", "ENG-1"]     # Launch's target counts as ENG-2's due date
-    assert plan.issue_bits(picked[0], today, s.waiting_state, 0, stones)[:2] == [
+    assert plan.issue_bits(picked[0], today, s.waiting_state, 0, milestones)[:2] == [
         "due 2026-12-01 (in 26 days)", 'milestone "Launch", target 2026-11-06 (in 1 day)']
-    assert plan.issue_bits(picked[1], today, s.waiting_state, 0, stones)[1] == 'milestone "Beta" (the project\'s next)'
-    assert plan.issue_bits(issues[2], today, s.waiting_state, 0, stones)[1] == 'milestone "Spec"'
+    assert plan.issue_bits(picked[1], today, s.waiting_state, 0, milestones)[1] == 'milestone "Beta" (the project\'s next)'
+    assert plan.issue_bits(issues[2], today, s.waiting_state, 0, milestones)[1] == 'milestone "Spec"'
 
 
 def test_candidates_and_section():

@@ -199,11 +199,6 @@ def gather(settings: Settings, db: DB, now: datetime | None = None) -> dict | No
             except LinearError as exc:          # nice to have; plan without it
                 log.warning("No due-date history for the plan: %s", exc)
                 slips = {}
-            try:
-                milestones = client.my_milestones()
-            except LinearError as exc:          # nice to have; plan without it
-                log.warning("No milestones for the plan: %s", exc)
-                milestones = {}
         finally:
             client.close()
     except (LinearError, RuntimeError, httpx.HTTPError) as exc:
@@ -214,6 +209,7 @@ def gather(settings: Settings, db: DB, now: datetime | None = None) -> dict | No
     done = [i for i in done if stats.local_date(i["completed_at"]) >= week]
     agenda = (db.get_meta("agendas", {}) or {}).get(today.isoformat())
     prev_wrapup = (db.get_meta("wrapups", {}) or {}).get(prev.isoformat()) or {}
+    milestones = db.get_meta("milestones", {})          # read with the open issues (sweep.refresh_linear_context)
     return {
         "start_with": prev_wrapup.get("start_with"), "prev_day": prev,
         "prev_wrapup_summary": prev_wrapup.get("summary"), "done_prev": done_prev,

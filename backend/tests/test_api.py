@@ -186,6 +186,9 @@ def test_edit_issue_milestone(env):
     r = client.patch("/api/issues/id-ENG-2", json={"milestone": "Nope"})
     assert r.status_code == 400 and r.json()["error"] == "No Globex milestone 'Nope' in Linear"
     assert len(fake.updated) == 3
+    # Undo of a project change, after the old project's milestones left the list: the project still goes back.
+    r = client.patch("/api/issues/id-ENG-1", json={"project": "Globex", "milestone": "Gone"})
+    assert r.status_code == 200 and fake.updated[-1] == ("id-ENG-1", {"projectId": "p-globex", "projectMilestoneId": None})
 
 
 def test_add_sub_issue_takes_the_parents_client_project_milestone_and_priority(env):
@@ -462,6 +465,7 @@ def test_milestone_suggestion_flows_to_linear(env):
     cid = seed(db, project="Globex", milestone="beta", subtasks=[{"title": "Pull leads"}])
     assert db.get_candidate(cid)["milestone"] == "Beta"
     assert client.patch(f"/api/candidates/{cid}", json={"milestone": "Nope"}).status_code == 400
+    assert client.patch(f"/api/candidates/{cid}", json={"milestone": "Spec"}).status_code == 400      # done
     assert client.patch(f"/api/candidates/{cid}", json={"milestone": "Launch"}).status_code == 200
     client.post(f"/api/candidates/{cid}/approve")
     assert [c["project_milestone_id"] for c in fake.created] == ["m-launch", "m-launch"]

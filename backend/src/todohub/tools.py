@@ -236,14 +236,14 @@ def add_candidate(
             notes.append(f"project {proj!r} is not an active Linear project; left empty")
             proj = None
 
-    stone = (milestone or "").strip() or None
-    if stone:
+    milestone_name = (milestone or "").strip() or None
+    if milestone_name:
         open_ones = {x["name"].lower(): x["name"] for x in db.get_meta("milestones", {}).get(proj or "", []) if not x["done"]}
-        if stone.lower() in open_ones:
-            stone = open_ones[stone.lower()]
+        if milestone_name.lower() in open_ones:
+            milestone_name = open_ones[milestone_name.lower()]
         else:
-            notes.append(f"milestone {stone!r} is not an open milestone of the card's project; left empty")
-            stone = None
+            notes.append(f"milestone {milestone_name!r} is not an open milestone of the card's project; left empty")
+            milestone_name = None
 
     team_key = (team or "").strip().upper() or None
     if team_key:
@@ -314,7 +314,7 @@ def add_candidate(
         client_label=label, new_client_label=new_label, due_date=due, priority=prio, possible_duplicate=dup,
         links=clean_links(links, url, notes), steps=clean_steps(steps, notes),
         subtasks=clean_subtasks(subtasks, notes), kind=kind,
-        project=proj, milestone=stone, duplicate_advice=advice, duplicate_reason=reason,
+        project=proj, milestone=milestone_name, duplicate_advice=advice, duplicate_reason=reason,
         sender=clean_sender, channel=clean_channel,
         team_key=team_key, team_reason=_clip(team_reason, MAX_TITLE) if team_key else None,
         reply_draft=_clip(reply_draft, MAX_REPLY) if src in REPLY_SOURCES and sig in REPLY_SIGNALS else None,

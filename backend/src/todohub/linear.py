@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -11,6 +12,8 @@ import httpx
 
 from .categories import categorize
 from .config import Settings
+
+log = logging.getLogger("todohub.linear")
 
 API_URL = "https://api.linear.app/graphql"
 
@@ -181,7 +184,11 @@ class Linear:
             {"group": client_group},
         )
         projects = self.team_projects(team["id"])
-        milestones = self.my_milestones()
+        try:
+            milestones = self.my_milestones()
+        except LinearError as exc:      # nice to have: the app works without them
+            log.warning("No milestones from Linear: %s", exc)
+            milestones = {}
         # The client label group: a workspace group or this team's. A plain label can have the same name.
         node = next((g for g in data["issueLabels"]["nodes"]
                      if g["isGroup"] and (g["team"] is None or g["team"]["id"] == team["id"])), None)
@@ -235,16 +242,17 @@ class Linear:
         return []
 
     def my_milestones(self) -> dict[str, list[dict]]:
-        """The milestones of the projects that hold my open issues, by project name, in Linear's order:
+        """The milestones of the open projects that hold my open issues, by project name, in Linear's order:
         [{id, name, target_date, progress (0-100), done, next}]. The next one is the first that is not done.
-        A separate query: inside team_projects() it passes Linear's complexity limit."""
+        A separate query: inside team_projects() it passes Linear's complexity limit. A completed project
+        can have the name of an open one, so it is left out."""
         nodes = self._paginate(
             """
             query($after: String) {
               projectMilestones(first: 250, after: $after, filter: { project: { issues: { some: {
                 assignee: { isMe: { eq: true } }, state: { type: { nin: ["completed", "canceled", "duplicate"] } }
               } } } }) {
-                nodes { id name targetDate sortOrder status progress project { name } }
+                nodes { id name targetDate sortOrder status progress project { name status { type } } }
                 pageInfo { hasNextPage endCursor }
               }
             }
@@ -253,6 +261,8 @@ class Linear:
         )
         by_project: dict[str, list[dict]] = {}
         for m in sorted(nodes, key=lambda m: m["sortOrder"]):
+            if m["project"]["status"]["type"] in ("completed", "canceled"):
+                continue
             milestones = by_project.setdefault(m["project"]["name"], [])
             done = m["status"] == "done"
             milestones.append({"id": m["id"], "name": m["name"], "target_date": m["targetDate"],

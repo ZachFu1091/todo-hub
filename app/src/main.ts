@@ -3709,11 +3709,12 @@ function milestoneDate(m: Milestone): Node | string {
 }
 
 /** A milestone's heading: the diamond, the name (and Next), the date and counts, then the rule
- *  to its progress from Linear (or Done). */
-function milestoneHead(m: Milestone | null, list: Issue[]): HTMLElement {
+ *  to its progress from Linear (or Done). ``inBacklog``: your issues in it that Show backlog would add. */
+function milestoneHead(m: Milestone | null, list: Issue[], inBacklog: number): HTMLElement {
   const late = list.filter((i) => i.due_date && i.due_date < localToday()).length;
   const sum = h("span", { class: "ll-sum" });
-  [m ? milestoneDate(m) : "", m && !m.done && !list.length ? "none of yours" : "", list.length ? `${list.length} open` : "",
+  [m ? milestoneDate(m) : "", m && !m.done && !list.length ? (inBacklog ? `${inBacklog} in backlog` : "none of yours") : "",
+    list.length ? `${list.length} open` : "",
     late ? h("span", { class: "late" }, `${late} late`) : ""]
     .filter((x) => x !== "").forEach((x, n) => { if (n) sum.append(" · "); sum.append(x); });
   return h("h2", {}, h("span", { class: "ms-lead" }, diamond(milestoneKind(m), list.length ? 16 : 13)),
@@ -3733,6 +3734,7 @@ function milestoneView(project: string, milestones: Milestone[]): HTMLElement {
   if (!items.length) return h("div", { class: "empty" }, h("p", {}, state.filter ? "No issues match the filter." : "No open issues."));
   const shown = items.filter((i) => state.showBacklog || i.state.type !== "backlog");
   const known = new Set(milestones.map((m) => m.name));
+  const inBacklog = (m: Milestone) => items.filter((i) => i.milestone === m.name).length - shown.filter((i) => i.milestone === m.name).length;
   const groups = [
     ...milestones.map((m) => ({ m, list: shown.filter((i) => i.milestone === m.name) })),
     // shortcut: an issue in a milestone newer than the loaded list shows here until the list reloads.
@@ -3741,7 +3743,7 @@ function milestoneView(project: string, milestones: Milestone[]): HTMLElement {
   groups.forEach((g) => g.list.sort(sortIssues));
   return listWithPane("dev", [
     ...groups.map(({ m, list }) => h("section", { class: `ll-group ms-group${list.length ? "" : " ms-quiet"}` },
-      milestoneHead(m, list), ...list.map((i) => listItem("dev", i, "milestone")))),
+      milestoneHead(m, list, m ? inBacklog(m) : 0), ...list.map((i) => listItem("dev", i, "milestone")))),
     backlogToggle(items.length - shown.length),
   ], groups.flatMap((g) => g.list));
 }

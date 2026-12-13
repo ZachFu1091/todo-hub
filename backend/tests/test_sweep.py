@@ -802,10 +802,11 @@ def test_runs_use_the_last_linear_name_and_go_on_without_one(settings, monkeypat
 
 
 def test_milestone_field_lists_open_milestones_of_the_listed_projects():
-    stone = lambda name, done=False, nxt=False, target=None: {
+    milestone = lambda name, done=False, nxt=False, target=None: {
         "id": name, "name": name, "target_date": target, "progress": 0, "done": done, "next": nxt}
-    milestones = {"Globex": [stone("Spec", done=True), stone("Beta", nxt=True, target="2026-12-15"), stone("Launch")],
-                  "Initech": [stone("Done", done=True)], "Gone": [stone("Beta")]}
+    milestones = {"Globex": [milestone("Spec", done=True), milestone("Beta", nxt=True, target="2026-12-15"),
+                             milestone("Launch")],
+                  "Initech": [milestone("Done", done=True)], "Gone": [milestone("Beta")]}
     assert sweep.milestone_field(milestones, ["Initech"]) == ""
     text = sweep.milestone_field(milestones, ["Globex", "Initech"])
     assert text.startswith("\n- `milestone`: only with `project`")
