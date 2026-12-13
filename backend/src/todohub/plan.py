@@ -6,9 +6,10 @@ way Claude only suggests: it saves the plan with the ``report_plan`` tool, and n
 re-dated or sent until the user clicks.
 
 What Claude sees for planning: today's calendar, this week's client/dev balance, and the open
-issues worth considering today (late or due within three days, urgent or high priority, in
-progress, or a follow-up that's due), with their due dates, priority, state and how many times
-the due date was pushed. For the recap of the last working day: its wrap-up summary, what was
+issues worth considering today (late or due within three days, in their project's next milestone,
+urgent or high priority, in progress, or a follow-up that's due), with their due dates, milestones,
+priority, state and how many times the due date was pushed. A milestone's target date counts as a
+due date for its issues; past 30 issues, those kept only for their milestone are left out first. For the recap of the last working day: its wrap-up summary, what was
 closed that day, and what's already on today's list.
 """
 
@@ -21,7 +22,7 @@ import httpx
 
 from .config import Settings, get_linear_key
 from .db import DB
-from .linear import Linear, LinearError, shape_issue
+from .linear import Linear, LinearError, milestone_of, shape_issue
 from . import stats
 
 log = logging.getLogger("todohub.plan")
@@ -78,22 +79,34 @@ def free_minutes(agenda: list[dict] | None, start: str = WORKDAY[0], end: str = 
     return max(0, hi - lo - taken - LUNCH_MINUTES)
 
 
-def candidates(issues: list[dict], waiting_state: str, today: date) -> list[dict]:
-    """Open issues worth considering today: late or due soon, urgent or high, in progress, or a
-    follow-up whose date has come."""
+def due_by(i: dict, milestones: dict[str, list[dict]] | None) -> str | None:
+    """The issue's due date, or its open milestone's target date when that is earlier or the issue has none."""
+    m = milestone_of(i, milestones)
+    target = m["target_date"] if m and not m["done"] else None
+    return min(filter(None, (i.get("due_date"), target)), default=None)
+
+
+def candidates(issues: list[dict], waiting_state: str, today: date,
+               milestones: dict[str, list[dict]] | None = None) -> list[dict]:
+    """Open issues worth considering today: late or due soon (see due_by), in their project's next milestone,
+    urgent or high, in progress, or a follow-up whose date has come."""
     soon = (today + timedelta(days=DUE_SOON_DAYS)).isoformat()
     t = today.isoformat()
+
+    def own_reason(i: dict) -> bool:
+        """Kept for itself: due soon, urgent or high, or in progress."""
+        return (i.get("due_date") or "9") <= soon or i.get("priority") in (1, 2) or i["state"]["type"] == "started"
 
     def keep(i: dict) -> bool:
         if i["state"]["type"] in ("completed", "canceled"):
             return False
         if i["state"]["name"] == waiting_state:
             return bool(i.get("due_date")) and i["due_date"] <= t
-        return ((i.get("due_date") or "9") <= soon or i.get("priority") in (1, 2)
-                or i["state"]["type"] == "started")
+        return own_reason(i) or (due_by(i, milestones) or "9") <= soon or bool((milestone_of(i, milestones) or {}).get("next"))
 
     picked = [i for i in issues if keep(i)]
-    picked.sort(key=lambda i: (i.get("due_date") or "9999", i.get("priority") or 9))
+    # Issues kept only for their milestone come after the rest, so they never push those past the cap.
+    picked.sort(key=lambda i: (not own_reason(i), due_by(i, milestones) or "9999", i.get("priority") or 9))
     return picked[:MAX_CANDIDATES]
 
 
@@ -116,9 +129,16 @@ def _tag(i: dict) -> str:
     return f"[client: {i['client']}]" if i.get("client") else "[internal]"
 
 
-def issue_bits(i: dict, today: date, waiting_state: str, pushed: int = 0) -> list[str]:
-    """What a prompt says about an open issue after its title: due date, state, priority, slips, follow-up."""
-    bits = [_due_note(i.get("due_date"), today), i["state"]["name"]]
+def issue_bits(i: dict, today: date, waiting_state: str, pushed: int = 0,
+               milestones: dict[str, list[dict]] | None = None) -> list[str]:
+    """What a prompt says about an open issue after its title: due date, milestone, state, priority, slips,
+    follow-up."""
+    bits = [_due_note(i.get("due_date"), today)]
+    if m := milestone_of(i, milestones):
+        target = m["target_date"] and not m["done"] and _due_note(m["target_date"], today).removeprefix("due ")
+        bits.append(f"milestone \"{m['name']}\"" + (" (the project's next)" if m["next"] else "")
+                    + (f", target {target}" if target else ""))
+    bits.append(i["state"]["name"])
     if i.get("priority") in PRIORITY:
         bits.append(PRIORITY[i["priority"]])
     if pushed:
@@ -128,9 +148,11 @@ def issue_bits(i: dict, today: date, waiting_state: str, pushed: int = 0) -> lis
     return bits
 
 
-def issue_row(i: dict, today: date, waiting_state: str, pushed: int = 0) -> str:
+def issue_row(i: dict, today: date, waiting_state: str, pushed: int = 0,
+              milestones: dict[str, list[dict]] | None = None) -> str:
     """One open issue for a prompt: identifier, client or internal, title, then its issue_bits."""
-    return f"  - {i['identifier']} {_tag(i)} {i['title']} | " + " | ".join(issue_bits(i, today, waiting_state, pushed))
+    return (f"  - {i['identifier']} {_tag(i)} {i['title']} | "
+            + " | ".join(issue_bits(i, today, waiting_state, pushed, milestones)))
 
 
 def week_balance(ctx: dict) -> str:
@@ -186,11 +208,12 @@ def gather(settings: Settings, db: DB, now: datetime | None = None) -> dict | No
     done = [i for i in done if stats.local_date(i["completed_at"]) >= week]
     agenda = (db.get_meta("agendas", {}) or {}).get(today.isoformat())
     prev_wrapup = (db.get_meta("wrapups", {}) or {}).get(prev.isoformat()) or {}
+    milestones = db.get_meta("milestones", {})          # read with the open issues (sweep.refresh_linear_context)
     return {
         "start_with": prev_wrapup.get("start_with"), "prev_day": prev,
         "prev_wrapup_summary": prev_wrapup.get("summary"), "done_prev": done_prev,
         "on_today": on_today(db, today, issues),
-        "today": today, "issues": candidates(issues, settings.waiting_state, today),
+        "today": today, "issues": candidates(issues, settings.waiting_state, today, milestones), "milestones": milestones,
         "waiting_state": settings.waiting_state, "slips": slips, "agenda": agenda,
         "free": free_minutes(agenda),
         "client_done": sum(1 for i in done if i["list"] == "client"), "done": len(done),
@@ -203,7 +226,8 @@ def section(ctx: dict, first_name: str, agenda_from_this_run: bool) -> str:
     today: date = ctx["today"]
 
     def row(i: dict) -> str:
-        return issue_row(i, today, ctx["waiting_state"], (ctx["slips"].get(i["id"]) or {}).get("count", 0))
+        return issue_row(i, today, ctx["waiting_state"], (ctx["slips"].get(i["id"]) or {}).get("count", 0),
+                         ctx.get("milestones"))
 
     issues = "\n".join(row(i) for i in ctx["issues"]) or "  (none)"
 
@@ -236,7 +260,8 @@ def section(ctx: dict, first_name: str, agenda_from_this_run: bool) -> str:
         "above, with:\n"
         "- `picks`: 2 to 6 of the issues below to do today, most important first. Weigh: a person waiting "
         "and the work is late; what today's meetings need (do the prep before the meeting); due today or "
-        f"soon;{balance_rule(ctx)} urgent and high priority. Pick a follow-up "
+        "soon, or in a milestone that is late or due soon; the project's next milestone;"
+        f"{balance_rule(ctx)} urgent and high priority. Pick a follow-up "
         "only when its date has come; it's usually 5 minutes.\n"
         "  - `why`: one sentence, at most 25 words, saying why today, with the concrete reason: who asked "
         "and where, which meeting needs it, the date. Use what you read in Slack, email and meetings. "

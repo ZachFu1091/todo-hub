@@ -7,6 +7,7 @@ request must then carry it in the X-TodoHub-Token header.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import secrets
@@ -35,8 +36,8 @@ from .config import (DEFAULT_CHAT_PROMPT, DEFAULT_CODE_PROMPT, DEFAULT_REVIEW_PR
                      SCHEDULE_FIRST, SCHEDULE_LAST, SOURCE_FIELDS, Settings, get_linear_key, load_settings,
                      read_overrides, source_state, write_overrides)
 from .db import DB
-from .linear import (Linear, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload, matching_client_labels, name_key,
-                     shape_issue)
+from .linear import (Linear, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload, matching_client_labels,
+                     milestone_of, name_key, shape_issue)
 from .periscope import Periscope, PeriscopeError, bring_to_front, claudes, pr_links, pr_repos, review_prs
 from .selfcmd import self_command
 from .sources import SourceError
@@ -54,6 +55,8 @@ TODAY_MAX = 30                # issues on a day's Today list at most
 SOURCE_NAMES = {"slack": "Slack message", "gmail": "Email", "grain": "Grain meeting", "calendar": "Calendar event",
                 "hubspot": "HubSpot", "manual": "Link"}
 
+log = logging.getLogger("todohub.api")
+
 
 class SubtaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -69,6 +72,7 @@ class CandidateEdit(BaseModel):
     subtasks: list[SubtaskIn] | None = Field(default=None, max_length=10)
     comment: str | None = Field(default=None, min_length=1, max_length=4000)
     project: str | None = None
+    milestone: str | None = None        # a milestone of the card's project, by name
     category: Literal["code", "analysis", "model", "review", "meeting", "email", "writing", "admin"] | None = None
     reply_draft: str | None = Field(default=None, max_length=4000)
 
@@ -236,6 +240,7 @@ class IssueEdit(BaseModel):
     description: str | None = None      # Markdown; empty or null clears it
     client: str | None = None           # a client label's name; null makes it a Dev issue
     project: str | None = None          # an open project's name; null takes it out of its project
+    milestone: str | None = None        # a milestone of the issue's project, by name; null takes it out of its milestone
 
 
 class RestoreIn(BaseModel):
@@ -385,6 +390,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                 db.set_meta("viewer_name", cache["meta"].viewer_name)
                 db.set_meta("client_labels", [l["name"] for l in cache["meta"].client_labels])
                 db.set_meta("projects", [p["name"] for p in cache["meta"].projects])
+                db.set_meta("milestones", cache["meta"].milestones)
             return cache["meta"]
 
     def ensure_client_label(name: str) -> tuple[dict, bool]:
@@ -410,7 +416,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             return label, True
 
     def id_by_name(items: list[dict], name: str | None, what: str) -> str | None:
-        """The id of the client label or project called ``name`` (None for none); a 400 if Linear has none."""
+        """The id of the client label, project or milestone called ``name`` (None for none); a 400 if Linear has none."""
         if name is None:
             return None
         found = next((x for x in items if x["name"] == name), None)
@@ -460,11 +466,12 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
     def create_sub_issue(l: Linear, m: TeamMeta, parent: dict, title: str, *, team_id: str, state_id: str,
                          label_ids: list[str], priority: int, due_date: str | None = None) -> dict:
         """A sub-issue under ``parent``, an issue already in Linear: in ``team_id`` and ``state_id`` (from
-        sub_issue_team) and the parent's project, assigned to you."""
+        sub_issue_team) and the parent's project and milestone, assigned to you."""
         return l.create_issue(
             team_id=team_id, title=title, description=f"Part of {parent['identifier']}: {parent['title']}",
             assignee_id=m.viewer_id, state_id=state_id, priority=priority, due_date=due_date,
             label_ids=label_ids, parent_id=parent["id"], project_id=(parent.get("project") or {}).get("id"),
+            project_milestone_id=(parent.get("projectMilestone") or {}).get("id"),
         )
 
     def candidate_or_404(cid: int) -> dict:
@@ -495,6 +502,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             "states": m.states,
             "client_labels": [l["name"] for l in m.client_labels],
             "projects": [p["name"] for p in m.projects],
+            "milestones": m.milestones,
             "priorities": [
                 {"value": 0, "name": "No priority"}, {"value": 1, "name": "Urgent"},
                 {"value": 2, "name": "High"}, {"value": 3, "name": "Medium"}, {"value": 4, "name": "Low"},
@@ -795,7 +803,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
 
     @app.patch("/api/candidates/{cid}", dependencies=auth)
     def edit_candidate(cid: int, edit: CandidateEdit) -> dict:
-        candidate_or_404(cid)
+        c = candidate_or_404(cid)
         changes = edit.model_dump(include=edit.model_fields_set)
         if changes.get("client_label"):
             if changes["client_label"] not in db.get_meta("client_labels", []):
@@ -803,6 +811,12 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         if changes.get("project"):
             if changes["project"] not in db.get_meta("projects", []):
                 raise HTTPException(400, f"Unknown project {changes['project']!r}")
+        if "project" in changes and "milestone" not in changes:
+            changes["milestone"] = None         # a milestone belongs to one project
+        if changes.get("milestone"):
+            project = changes.get("project", c["project"])
+            if changes["milestone"] not in [x["name"] for x in db.get_meta("milestones", {}).get(project or "", []) if not x["done"]]:
+                raise HTTPException(400, f"Unknown milestone {changes['milestone']!r} for project {project!r}")
         return db.update_candidate(cid, **changes)
 
     def source_line(c: dict) -> str:
@@ -920,6 +934,9 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                         and matching_client_labels(other["new_client_label"], names) == [label["name"]]:
                     db.update_candidate(other["id"], client_label=label["name"])
         project_id = next((p["id"] for p in m.projects if p["name"] == c.get("project")), None)
+        milestone_id = (milestone_of(c, m.milestones) or {}).get("id") if project_id else None
+        if project_id and c.get("milestone") and not milestone_id:
+            warnings.append(f"{c['project']} has no milestone {c['milestone']!r} in Linear now, so the issue has no milestone.")
         # A priority picked in the card wins, even "No priority" (0).
         chosen_priority = edit.priority if "priority" in edit.model_fields_set else None
         priority = chosen_priority if chosen_priority is not None else (c["priority"] or settings.default_priority)
@@ -930,7 +947,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         issue = linear_call(lambda l: l.create_issue(
             team_id=team_id, title=c["title"], description=issue_description(c),
             assignee_id=assignee_id, state_id=state["id"], priority=priority,
-            due_date=due_date, label_ids=label_ids, project_id=project_id,
+            due_date=due_date, label_ids=label_ids, project_id=project_id, project_milestone_id=milestone_id,
             subscriber_ids=[m.viewer_id] if delegate else None,      # you follow what you hand out
         ))
         # The parent issue exists now, so mark the candidate approved before the extras:
@@ -960,7 +977,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                         description=f"Part of {issue['identifier']}: {c['title']}",
                         assignee_id=assignee_id, state_id=state["id"], priority=priority,
                         due_date=sub.get("due_date"), label_ids=label_ids, parent_id=issue["id"],
-                        project_id=project_id,
+                        project_id=project_id, project_milestone_id=milestone_id,
                     )
                     created.append(shape_issue(child, settings))
                     undo["issues"].append(child["id"])
@@ -1721,11 +1738,23 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             changes["description"] = edit.description or ""
         if "project" in fields:
             changes["projectId"] = id_by_name(team_meta().projects, edit.project, "open project")
+            changes["projectMilestoneId"] = None      # a milestone belongs to one project
         new_client = id_by_name(team_meta().client_labels, edit.client, "client label") if "client" in fields else None
 
         def run(l: Linear) -> dict:
             labels: dict = {}
-            current = l.get_issue(issue_id) if "client" in fields or "stateId" in changes else {}
+            milestone_only = "milestone" in fields and "project" not in fields
+            current = l.get_issue(issue_id) if "client" in fields or "stateId" in changes or milestone_only else {}
+            if "milestone" in fields:
+                project = (current.get("project") or {}).get("name") if milestone_only else edit.project
+                milestones = team_meta().milestones.get(project or "", [])
+                if milestone_only:
+                    changes["projectMilestoneId"] = id_by_name(milestones, edit.milestone,
+                                                               f"{project} milestone" if project else "milestone")
+                elif found := next((x for x in milestones if x["name"] == edit.milestone), None):
+                    changes["projectMilestoneId"] = found["id"]
+                elif edit.milestone:      # an Undo to a project whose milestones left the list: the project still goes back
+                    log.warning("No milestone %r in %r for %s; set the project only", edit.milestone, project, issue_id)
             if "stateId" in changes:
                 changes["stateId"] = team_status(l, current, changes["stateId"])
             # A client change swaps the label in the client group and keeps every other label.

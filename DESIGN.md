@@ -533,8 +533,18 @@ A card that goes to a team other than yours, or that Claude recommends for one. 
 ### List items and the reading pane
 
 - **List item:** no border or fill at rest; hover shows a 60% Paper wash; selected becomes Paper with an accent-tinted border, the Selected row shadow and a 600 title. One line of 12px meta under the title.
-- **Reading pane:** Paper, Hairline border, 12px corners, 16px × 18px padding. The ID (a link), client or project, the 18px title, then one row of pills and fields, then actions above a hairline, then sections under uppercase labels. In the row, the client and project fields always show, each after a 12px Pencil label ("Client", "Project"), because the client's own project has the client's name.
+- **Reading pane:** Paper, Hairline border, 12px corners, 16px × 18px padding. The ID (a link), client or project, the 18px title, then one row of pills and fields, then actions above a hairline, then sections under uppercase labels. In the row, the client and project fields always show, each after a 12px Pencil label ("Client", "Project"), because the client's own project has the client's name. A "Milestone" field follows when the project has milestones. The three selects are at most 165px wide; the tooltip shows the whole value.
 - **Links in Markdown:** accent text with a 75% accent underline, 3px below the text. Hover makes the line full accent and 2px thick. Never color alone: the accent is too close to Ink.
+
+### Milestones (a project's view and the sidebar)
+
+The path of a project, in Linear's words: the mark is Linear's diamond, so a Linear user knows it on sight.
+
+- **Diamond:** a 16px outline (13px on a quiet line, 10px in a row's meta), 1.6px stroke. Done is filled in Done Green with a Paper tick; the next one is accent with an 18% accent fill; late is Alarm Red; the rest are Pencil. No milestone is a dashed Pencil outline.
+- **Group (By milestone):** the diamond in the 26px lead place, the 16px 700 name, a **Next** chip on the next one (11px 600 accent text, a pill with a 35% accent border), the rule, then the progress from Linear as the balance meter at 40px with its percent (tabular). The date and counts go on a second line under the name ("Dec 15, in 2 days · 4 open · 1 late · 1 due today", the counts of a status group), so a long name never pushes them out. The date is Alarm Red with how late once past, Morning Amber ink when 3 days away or closer.
+- **Quiet line:** a milestone that is done, or holds none of your open issues, is one line: 13px 600 Pencil name, the date, "none of yours", 6px above it and none between two quiet lines. The name keeps its width (up to 60% of the line); the date and counts end with an ellipsis, and their tooltip shows them whole. A done one ends with "Done" in the done ink in place of the meter. The path stays in view without empty groups.
+- **Row (By status):** the meta line names the milestone after the client: the 10px diamond, 4px, the name.
+- **Sidebar:** a project with a next milestone has a second 11px Pencil line under its name: the date first ("Dec 15 · Beta for Globex"), Alarm Red 600 when late and Morning Amber ink when 3 days away or closer, then the name, cut with an ellipsis.
 
 ### Calendar
 

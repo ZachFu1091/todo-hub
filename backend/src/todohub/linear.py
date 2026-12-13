@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -12,12 +13,15 @@ import httpx
 from .categories import categorize
 from .config import Settings
 
+log = logging.getLogger("todohub.linear")
+
 API_URL = "https://api.linear.app/graphql"
 
 ISSUE_FIELDS = """
     id identifier title url branchName priority dueDate createdAt updatedAt completedAt canceledAt
     state { id name type }
     project { id name }
+    projectMilestone { id name }
     parent { id identifier title }
     team { id }
     labels { nodes { id name parent { id name } } }
@@ -62,6 +66,7 @@ class TeamMeta:
     viewer_id: str
     viewer_name: str
     projects: list[dict] = field(default_factory=list)   # [{id, name}], not completed or canceled
+    milestones: dict[str, list[dict]] = field(default_factory=dict)   # by project name: see Linear.my_milestones
     client_group: dict | None = None   # {id, color, team_id} of the client label group; None if Linear has none
 
     @property
@@ -179,6 +184,11 @@ class Linear:
             {"group": client_group},
         )
         projects = self.team_projects(team["id"])
+        try:
+            milestones = self.my_milestones()
+        except LinearError as exc:      # nice to have: the app works without them
+            log.warning("No milestones from Linear: %s", exc)
+            milestones = {}
         # The client label group: a workspace group or this team's. A plain label can have the same name.
         node = next((g for g in data["issueLabels"]["nodes"]
                      if g["isGroup"] and (g["team"] is None or g["team"]["id"] == team["id"])), None)
@@ -190,6 +200,7 @@ class Linear:
             viewer_id=data["viewer"]["id"],
             viewer_name=data["viewer"]["name"],
             projects=sorted(projects, key=lambda p: p["name"].lower()),
+            milestones=milestones,
             client_group=group,
         )
 
@@ -229,6 +240,35 @@ class Linear:
                 if (read(p) or "") not in ("completed", "canceled")
             ]
         return []
+
+    def my_milestones(self) -> dict[str, list[dict]]:
+        """The milestones of the open projects that hold my open issues, by project name, in Linear's order:
+        [{id, name, target_date, progress (0-100), done, next}]. The next one is the first that is not done.
+        A separate query: inside team_projects() it passes Linear's complexity limit. A completed project
+        can have the name of an open one, so it is left out."""
+        nodes = self._paginate(
+            """
+            query($after: String) {
+              projectMilestones(first: 250, after: $after, filter: { project: { issues: { some: {
+                assignee: { isMe: { eq: true } }, state: { type: { nin: ["completed", "canceled", "duplicate"] } }
+              } } } }) {
+                nodes { id name targetDate sortOrder status progress project { name status { type } } }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+            """,
+            ["projectMilestones"],
+        )
+        by_project: dict[str, list[dict]] = {}
+        for m in sorted(nodes, key=lambda m: m["sortOrder"]):
+            if m["project"]["status"]["type"] in ("completed", "canceled"):
+                continue
+            milestones = by_project.setdefault(m["project"]["name"], [])
+            done = m["status"] == "done"
+            milestones.append({"id": m["id"], "name": m["name"], "target_date": m["targetDate"],
+                               "progress": round(m["progress"]), "done": done,
+                               "next": not done and all(x["done"] for x in milestones)})
+        return by_project
 
     def initiative_projects(self, ref: str) -> list[dict]:
         """Projects in an initiative, found by its name or id (``Q4 Missions``, or an id Linear
@@ -385,7 +425,8 @@ class Linear:
     def create_issue(self, *, team_id: str, title: str, description: str, assignee_id: str,
                      state_id: str, priority: int, due_date: str | None,
                      label_ids: list[str], parent_id: str | None = None,
-                     project_id: str | None = None, subscriber_ids: list[str] | None = None) -> dict:
+                     project_id: str | None = None, project_milestone_id: str | None = None,
+                     subscriber_ids: list[str] | None = None) -> dict:
         fields = {
             "teamId": team_id,
             "title": title,
@@ -400,6 +441,8 @@ class Linear:
             fields["parentId"] = parent_id
         if project_id:
             fields["projectId"] = project_id
+        if project_milestone_id:
+            fields["projectMilestoneId"] = project_milestone_id
         if subscriber_ids:
             fields["subscriberIds"] = subscriber_ids
         data = self.gql(
@@ -575,6 +618,11 @@ def client_label_of(issue: dict, client_group: str) -> str | None:
     return found[0]["name"] if found else None
 
 
+def milestone_of(i: dict, milestones: dict[str, list[dict]] | None) -> dict | None:
+    """The milestone of an issue or card (``project`` and ``milestone`` by name), from Linear.my_milestones."""
+    return next((m for m in (milestones or {}).get(i.get("project") or "", []) if m["name"] == i.get("milestone")), None)
+
+
 LEGAL_SUFFIXES = {"inc", "llc", "co", "corp", "corporation", "ltd", "company"}
 
 
@@ -621,6 +669,7 @@ def shape_issue(issue: dict, settings: Settings) -> dict:
         "completed_at": issue.get("completedAt"),
         "state": issue["state"],
         "project": issue["project"]["name"] if issue.get("project") else None,
+        "milestone": issue["projectMilestone"]["name"] if issue.get("projectMilestone") else None,
         "parent": issue.get("parent"),
         "client": client,
         "list": "client" if client and settings.client_side else "dev",     # "dev": the Internal list

@@ -100,6 +100,7 @@ export interface Candidate {
   target_issue: string | null;
   comment: string | null;
   project: string | null;
+  milestone: string | null;       // a milestone of the project, by name
   snooze_until: string | null;
   category: string | null;
   linear_identifier: string | null;
@@ -125,6 +126,7 @@ export interface Issue {
   updated_at: string;
   state: State;
   project: string | null;
+  milestone: string | null;
   parent: { id: string; identifier: string; title: string } | null;
   client: string | null;
   list: "client" | "dev";
@@ -261,6 +263,16 @@ export interface PullWeeks {
   error: string | null;
 }
 
+/** A project milestone, from Linear. ``next`` is the first one that is not done. */
+export interface Milestone {
+  id: string;
+  name: string;
+  target_date: string | null;
+  progress: number;               // 0-100, everyone's issues; Linear counts started ones in part
+  done: boolean;
+  next: boolean;
+}
+
 export interface Meta {
   team_key: string;
   teams: CardTeam[];                  // the teams a card can go to: yours first, then Settings → Linear's other teams
@@ -268,6 +280,7 @@ export interface Meta {
   states: State[];
   client_labels: string[];
   projects: string[];
+  milestones: Record<string, Milestone[]>;   // by project name, in Linear's order: the projects of your open issues
   priorities: { value: number; name: string }[];
   sources: Source[];
   todo_state: string | null;      // the status a new or reopened sub-issue gets; null if the team has none
@@ -558,6 +571,7 @@ export interface CandidateEdit {
   subtasks?: Subtask[];
   comment?: string;
   project?: string | null;
+  milestone?: string | null;
   reply_draft?: string;
   category?: string | null;
 }
@@ -586,8 +600,10 @@ export interface IssueEdit {
   description?: string;
   /** A client label's name; null makes it a Dev issue. */
   client?: string | null;
-  /** An open project's name; null takes it out of its project. */
+  /** An open project's name; null takes it out of its project (and its milestone). */
   project?: string | null;
+  /** A milestone of the issue's project, by name; null takes it out of its milestone. */
+  milestone?: string | null;
 }
 
 /** A sub-issue in the reading pane. */
@@ -819,7 +835,7 @@ export const api = {
   addComment: (issueId: string, body: string) =>
     call<{ id: string }>("POST", `/api/issues/${encodeURIComponent(issueId)}/comments`, { body }),
   deleteComment: (id: string) => call<{ deleted: string }>("DELETE", `/api/comments/${encodeURIComponent(id)}`),
-  /** A sub-issue with the parent's client, project and priority, assigned to you, in Todo. */
+  /** A sub-issue with the parent's client, project, milestone and priority, assigned to you, in Todo. */
   addSubIssue: (parentId: string, title: string) =>
     call<Issue>("POST", `/api/issues/${encodeURIComponent(parentId)}/sub-issues`, { title }),
   today: () => call<Today>("GET", "/api/today"),
