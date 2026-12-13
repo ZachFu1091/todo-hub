@@ -412,8 +412,8 @@ def milestone_field(milestones: dict[str, list[dict]], projects: list[str]) -> s
     def text(m: dict) -> str:
         bits = (["next"] if m["next"] else []) + ([f"target {m['target_date']}"] if m["target_date"] else [])
         return m["name"] + (f" ({', '.join(bits)})" if bits else "")
-    lines = [f"  - {p}: " + "; ".join(text(m) for m in milestones[p] if not m["done"])
-             for p in projects if any(not m["done"] for m in milestones.get(p, []))]
+    open_ones = {p: [m for m in milestones.get(p, []) if not m["done"]] for p in projects}
+    lines = [f"  - {p}: " + "; ".join(text(m) for m in ms) for p, ms in open_ones.items() if ms]
     if not lines:
         return ""
     return ("\n- `milestone`: only with `project`, when that project has milestones: the one the task belongs to, by "

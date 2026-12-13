@@ -133,9 +133,6 @@ class FakeLinear:
             milestones=dict(self.milestones),
         )
 
-    def my_milestones(self):
-        return dict(self.milestones)
-
     def teams(self):
         return list(self.team_list)
 

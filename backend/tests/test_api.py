@@ -475,6 +475,15 @@ def test_milestone_suggestion_flows_to_linear(env):
     cid = seed(db, source_id="C1:4.0", project="Globex", milestone="Beta")
     client.patch(f"/api/candidates/{cid}", json={"project": None})
     assert db.get_candidate(cid)["milestone"] is None
+    # The project and the milestone picked in the same Approve.
+    client.post(f"/api/candidates/{seed(db, source_id='C1:5.0')}/approve", json={"project": "Globex", "milestone": "Beta"})
+    assert fake.created[-1]["project_milestone_id"] == "m-beta"
+    # A milestone renamed in Linear since the card got it: no milestone, and Approve says so.
+    cid = seed(db, source_id="C1:6.0", project="Globex")
+    db.update_candidate(cid, milestone="Old beta")
+    r = client.post(f"/api/candidates/{cid}/approve")
+    assert fake.created[-1]["project_milestone_id"] is None
+    assert "Globex has no milestone 'Old beta' in Linear now, so the issue has no milestone." in r.json()["warnings"]
 
 
 def test_new_project_is_created_once_and_can_be_picked(env):

@@ -9,7 +9,7 @@ What Claude sees for planning: today's calendar, this week's client/dev balance,
 issues worth considering today (late or due within three days, in their project's next milestone,
 urgent or high priority, in progress, or a follow-up that's due), with their due dates, milestones,
 priority, state and how many times the due date was pushed. A milestone's target date counts as a
-due date for its issues. For the recap of the last working day: its wrap-up summary, what was
+due date for its issues; past 30 issues, those kept only for their milestone are left out first. For the recap of the last working day: its wrap-up summary, what was
 closed that day, and what's already on today's list.
 """
 
@@ -22,7 +22,7 @@ import httpx
 
 from .config import Settings, get_linear_key
 from .db import DB
-from .linear import Linear, LinearError, shape_issue
+from .linear import Linear, LinearError, milestone_of, shape_issue
 from . import stats
 
 log = logging.getLogger("todohub.plan")
@@ -79,11 +79,6 @@ def free_minutes(agenda: list[dict] | None, start: str = WORKDAY[0], end: str = 
     return max(0, hi - lo - taken - LUNCH_MINUTES)
 
 
-def milestone_of(i: dict, milestones: dict[str, list[dict]] | None) -> dict | None:
-    """The issue's milestone, from Linear.my_milestones."""
-    return next((m for m in (milestones or {}).get(i.get("project") or "", []) if m["name"] == i.get("milestone")), None)
-
-
 def due_by(i: dict, milestones: dict[str, list[dict]] | None) -> str | None:
     """The issue's due date, or its open milestone's target date when that is earlier or the issue has none."""
     m = milestone_of(i, milestones)
@@ -98,16 +93,20 @@ def candidates(issues: list[dict], waiting_state: str, today: date,
     soon = (today + timedelta(days=DUE_SOON_DAYS)).isoformat()
     t = today.isoformat()
 
+    def own_reason(i: dict) -> bool:
+        """Kept for itself: due soon, urgent or high, or in progress."""
+        return (i.get("due_date") or "9") <= soon or i.get("priority") in (1, 2) or i["state"]["type"] == "started"
+
     def keep(i: dict) -> bool:
         if i["state"]["type"] in ("completed", "canceled"):
             return False
         if i["state"]["name"] == waiting_state:
             return bool(i.get("due_date")) and i["due_date"] <= t
-        return ((due_by(i, milestones) or "9") <= soon or (milestone_of(i, milestones) or {}).get("next")
-                or i.get("priority") in (1, 2) or i["state"]["type"] == "started")
+        return own_reason(i) or (due_by(i, milestones) or "9") <= soon or bool((milestone_of(i, milestones) or {}).get("next"))
 
     picked = [i for i in issues if keep(i)]
-    picked.sort(key=lambda i: (due_by(i, milestones) or "9999", i.get("priority") or 9))
+    # Issues kept only for their milestone come after the rest, so they never push those past the cap.
+    picked.sort(key=lambda i: (not own_reason(i), due_by(i, milestones) or "9999", i.get("priority") or 9))
     return picked[:MAX_CANDIDATES]
 
 

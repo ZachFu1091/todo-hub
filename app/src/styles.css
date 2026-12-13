@@ -271,7 +271,7 @@ select, input[type="date"] {
   background: var(--surface);
   font-size: 13px;
 }
-select.client, select.project { max-width: 165px; }
+select.client, select.project, select.milestone { max-width: 165px; }
 
 .banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 12px; font-size: 13px; }
 .banner.error { background: var(--bad-bg); color: var(--bad); }
@@ -1642,7 +1642,9 @@ details.more[open] > summary { margin-bottom: 10px; }
 .ll-group.ms-quiet { margin-top: 6px; }
 .ll-group.ms-quiet + .ll-group.ms-quiet { margin-top: 0; }
 .ll-group.ms-quiet > h2 { min-height: 26px; }
-.ms-quiet .ll-name { font-size: 13px; font-weight: 600; color: var(--muted); }
+/* The name keeps its width; the summary gives way and ends with an ellipsis. */
+.ms-quiet .ll-name { font-size: 13px; font-weight: 600; color: var(--muted); flex: none; max-width: 60%; }
+.ms-quiet .ll-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ms-quiet .ms-lead { height: 22px; }
 .ms-bit { display: inline-flex; align-items: center; gap: 4px; }
 /* The sidebar: the next milestone under the project's name, the date first. */
@@ -1650,7 +1652,7 @@ details.more[open] > summary { margin-bottom: 10px; }
 .ms-side-name, .ms-side-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ms-side-sub { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ms-side-sub .late { color: var(--bad); font-weight: 600; }
-.ms-side-sub .due-today { color: var(--warn-ink); }
+.ll-sum .soon, .ms-side-sub .soon { color: var(--warn-ink); }
 
 /* ---- Calendar: open issues by due day, as a list beside the pane (List) or a grid (Month) ------------ */
 /* The page fits the window: the head stays, and the work area scrolls inside it. */

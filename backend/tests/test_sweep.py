@@ -801,7 +801,20 @@ def test_runs_use_the_last_linear_name_and_go_on_without_one(settings, monkeypat
     assert "No name from Linear yet" in caplog.text
 
 
-def test_milestone_field_lists_open_milestones_of_the_listed_projects():
+def test_sweep_prompt_lists_milestones_and_tags_issues(settings, monkeypatch):
+    def fake_linear(key):
+        fake = FakeLinear()
+        fake.issues[1].update(project={"id": "p-globex", "name": "Globex"}, projectMilestone={"id": "m-beta", "name": "Beta"})
+        return fake
+    monkeypatch.setattr(sweep, "Linear", fake_linear)
+    sweep.run_sweep(settings, "schedule")
+    argv = json.loads((settings.home / "argv.json").read_text())
+    prompt = argv[argv.index("-p") + 1]
+    assert "Globex: Beta (next, target 2026-11-06); Launch" in prompt
+    assert "[milestone: Beta]" in prompt
+
+
+def test_milestone_field_lists_open_milestones_of_the_listed_projects(settings):
     milestone = lambda name, done=False, nxt=False, target=None: {
         "id": name, "name": name, "target_date": target, "progress": 0, "done": done, "next": nxt}
     milestones = {"Globex": [milestone("Spec", done=True), milestone("Beta", nxt=True, target="2026-12-15"),
@@ -812,3 +825,5 @@ def test_milestone_field_lists_open_milestones_of_the_listed_projects():
     assert text.startswith("\n- `milestone`: only with `project`")
     assert text.endswith("in order:\n  - Globex: Beta (next, target 2026-12-15); Launch")
     assert "  [milestone: Beta]" in sweep.issue_lines([{"identifier": "ENG-1", "title": "x", "milestone": "Beta"}])
+    capture = sweep.build_capture_prompt(settings, ADA, "a note", ["Globex"], [], projects=["Globex"], milestones=milestones)
+    assert "\n     - Globex: Beta (next, target 2026-12-15); Launch" in capture      # indented under its list item

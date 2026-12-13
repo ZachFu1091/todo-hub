@@ -37,6 +37,21 @@ def test_add_candidate_stores_the_steps(monkeypatch):
     assert c["steps"] == ["Outline the deck", "Add the Q1 numbers"]
 
 
+def test_add_candidate_takes_an_open_milestone_of_the_project(monkeypatch):
+    monkeypatch.setattr(mcp_server, "_db", None)
+    db = mcp_server._get_db()
+    db.set_meta("projects", ["Globex"])
+    db.set_meta("milestones", {"Globex": [
+        {"id": "m-beta", "name": "Beta", "target_date": None, "progress": 0, "done": False, "next": True}]})
+    asyncio.run(mcp_server.server.call_tool("add_candidate", {
+        "source": "slack", "source_id": "C1:1.0", "title": "Send Sam the Q1 review deck", "signal": "ask",
+        "why": "w", "excerpt": "e", "source_url": "https://example.slack.com/archives/C1/p10",
+        "project": "Globex", "milestone": "beta",
+    }))
+    [c] = mcp_server._get_db().list_candidates()
+    assert c["milestone"] == "Beta"
+
+
 def test_hubspot_is_a_source_for_every_tool():
     tools = {t.name: t for t in asyncio.run(mcp_server.server.list_tools())}
     for name in ("is_seen", "mark_seen", "add_candidate", "propose_close", "propose_update", "report_source_status"):

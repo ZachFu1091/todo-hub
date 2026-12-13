@@ -618,6 +618,11 @@ def client_label_of(issue: dict, client_group: str) -> str | None:
     return found[0]["name"] if found else None
 
 
+def milestone_of(i: dict, milestones: dict[str, list[dict]] | None) -> dict | None:
+    """The milestone of an issue or card (``project`` and ``milestone`` by name), from Linear.my_milestones."""
+    return next((m for m in (milestones or {}).get(i.get("project") or "", []) if m["name"] == i.get("milestone")), None)
+
+
 LEGAL_SUFFIXES = {"inc", "llc", "co", "corp", "corporation", "ltd", "company"}
 
 

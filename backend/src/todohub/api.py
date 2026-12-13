@@ -36,8 +36,8 @@ from .config import (DEFAULT_CHAT_PROMPT, DEFAULT_CODE_PROMPT, DEFAULT_REVIEW_PR
                      SCHEDULE_FIRST, SCHEDULE_LAST, SOURCE_FIELDS, Settings, get_linear_key, load_settings,
                      read_overrides, source_state, write_overrides)
 from .db import DB
-from .linear import (Linear, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload, matching_client_labels, name_key,
-                     shape_issue)
+from .linear import (Linear, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload, matching_client_labels,
+                     milestone_of, name_key, shape_issue)
 from .periscope import Periscope, PeriscopeError, bring_to_front, claudes, pr_links, pr_repos, review_prs
 from .selfcmd import self_command
 from .sources import SourceError
@@ -934,8 +934,9 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                         and matching_client_labels(other["new_client_label"], names) == [label["name"]]:
                     db.update_candidate(other["id"], client_label=label["name"])
         project_id = next((p["id"] for p in m.projects if p["name"] == c.get("project")), None)
-        milestone_id = next((x["id"] for x in m.milestones.get(c.get("project") or "", [])
-                             if x["name"] == c.get("milestone")), None) if project_id else None
+        milestone_id = (milestone_of(c, m.milestones) or {}).get("id") if project_id else None
+        if project_id and c.get("milestone") and not milestone_id:
+            warnings.append(f"{c['project']} has no milestone {c['milestone']!r} in Linear now, so the issue has no milestone.")
         # A priority picked in the card wins, even "No priority" (0).
         chosen_priority = edit.priority if "priority" in edit.model_fields_set else None
         priority = chosen_priority if chosen_priority is not None else (c["priority"] or settings.default_priority)
@@ -1747,10 +1748,12 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             if "milestone" in fields:
                 project = (current.get("project") or {}).get("name") if milestone_only else edit.project
                 milestones = team_meta().milestones.get(project or "", [])
-                if milestone_only or edit.milestone is None or any(x["name"] == edit.milestone for x in milestones):
+                if milestone_only:
                     changes["projectMilestoneId"] = id_by_name(milestones, edit.milestone,
                                                                f"{project} milestone" if project else "milestone")
-                else:      # an Undo to a project whose milestones left the list: the project still goes back
+                elif found := next((x for x in milestones if x["name"] == edit.milestone), None):
+                    changes["projectMilestoneId"] = found["id"]
+                elif edit.milestone:      # an Undo to a project whose milestones left the list: the project still goes back
                     log.warning("No milestone %r in %r for %s; set the project only", edit.milestone, project, issue_id)
             if "stateId" in changes:
                 changes["stateId"] = team_status(l, current, changes["stateId"])

@@ -144,6 +144,25 @@ def test_milestones_pick_and_describe_issues():
     assert plan.issue_bits(picked[1], today, s.waiting_state, 0, milestones)[1] == 'milestone "Beta" (the project\'s next)'
     assert plan.issue_bits(issues[2], today, s.waiting_state, 0, milestones)[1] == 'milestone "Spec"'
 
+    # Past the cap, the issues kept only for their milestone are left out first.
+    started = in_milestone("ENG-9", "Docs")
+    started["state"] = {"id": "s", "name": "In Progress", "type": "started"}
+    many = [in_milestone(f"ENG-{n}", "Launch") for n in range(10, 10 + plan.MAX_CANDIDATES)]
+    picked = plan.candidates(many + [started], s.waiting_state, today, milestones)
+    assert len(picked) == plan.MAX_CANDIDATES and picked[0]["identifier"] == "ENG-9"
+
+
+def test_plan_gather_uses_the_cached_milestones(monkeypatch):
+    db = DB(load_settings().db_path)
+    fake = FakeLinear()
+    fake.completed = []
+    fake.issues[1].update(project={"id": "p-globex", "name": "Globex"}, projectMilestone={"id": "m-beta", "name": "Beta"})
+    monkeypatch.setattr(plan, "Linear", lambda key: fake)
+    db.set_meta("milestones", fake.milestones)
+    ctx = plan.gather(load_settings(), db, datetime(2026, 11, 5, 8, 0, tzinfo=stats.local_tz()))
+    assert "ENG-2" in [i["identifier"] for i in ctx["issues"]]
+    assert 'milestone "Beta" (the project\'s next), target 2026-11-06' in plan.section(ctx, "Ada", False)
+
 
 def test_candidates_and_section():
     s = load_settings()
