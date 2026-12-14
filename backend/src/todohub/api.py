@@ -703,8 +703,11 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             found = connectors.discover(settings)
         except connectors.DiscoveryError as exc:
             raise HTTPException(502, str(exc))
+        # A sweep lifts HubSpot's block when it reads HubSpot (see sweep.claude_command), so don't show it as blocked.
+        def blocked(c: dict) -> bool:
+            return c["denied"] and not (c["builtin"] == "hubspot" and settings.hubspot_tools)
         return [{"name": c["name"], "status": c["status"], "tools": len(c["tools"]), "builtin": c["builtin"],
-                 "denied": c["denied"]} for c in found]
+                 "denied": blocked(c)} for c in found]
 
     # ---- the Linear key, from the app (the CLI's set-linear-key does the same) ----
     def has_linear_key() -> bool:

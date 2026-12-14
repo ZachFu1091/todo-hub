@@ -258,10 +258,15 @@ def test_api_no_switch_when_the_environment_sets_the_login(client, monkeypatch):
 
 
 def test_api_connectors_lists_names_tool_counts_and_blocked(client, monkeypatch):
-    found = [{"name": "Slack", "status": "connected", "tools": [{}, {}], "builtin": "slack", "denied": False}]
+    found = [{"name": "Slack", "status": "connected", "tools": [{}, {}], "builtin": "slack", "denied": False},
+             {"name": "HubSpot", "status": "connected", "tools": [{}], "builtin": "hubspot", "denied": True},
+             {"name": "Google Drive", "status": "connected", "tools": [{}], "builtin": None, "denied": True}]
     monkeypatch.setattr(connectors, "discover", lambda settings: found)
+    # Sweeps lift HubSpot's block to read it, so only Google Drive shows as blocked.
     assert client().get("/api/claude/connectors").json() == [
-        {"name": "Slack", "status": "connected", "tools": 2, "builtin": "slack", "denied": False}]
+        {"name": "Slack", "status": "connected", "tools": 2, "builtin": "slack", "denied": False},
+        {"name": "HubSpot", "status": "connected", "tools": 1, "builtin": "hubspot", "denied": False},
+        {"name": "Google Drive", "status": "connected", "tools": 1, "builtin": None, "denied": True}]
 
 
 def test_api_connectors_says_why_it_failed(client, monkeypatch):
