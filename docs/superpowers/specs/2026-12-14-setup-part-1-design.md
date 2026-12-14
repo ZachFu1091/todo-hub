@@ -42,7 +42,7 @@ The screen is layout A of the mockups: the steps in a rail on the left, one step
 
 | Step | Needed | Continue is on when | What the step does |
 |---|---|---|---|
-| Linear key | Yes | Linear accepts the key | A password field and **Check and save**. A link opens Linear's API key page. The hint says where the key is: Settings → Account → Security & Access, and that TodoHub keeps it in the Keychain. |
+| Linear key | Yes | Linear accepts the key | A password field and **Check and save**. A link opens Linear's help page for API keys (a link into Linear's settings needs the workspace name). The hint says where the key is: Settings → Account → Security & Access, and that TodoHub keeps it in the Keychain. |
 | Your team | Yes | A team is chosen | A select with the teams that the key can see. It is the same setting as Settings → Linear → Your team. |
 | Claude Code | Yes | Claude Code is found and signed in | Shows "Signed in as `<email>` (`<organization>`)". **Sign in…** opens Terminal with `claude auth login`. **Check again** reads the state again. When Claude Code is not found: a link to its install page, and **Check again**. |
 | Claude Desktop | No | Always | "Installed", or "Not installed. Only Start in Claude Desktop needs it." with a **Download** link. |
@@ -64,8 +64,7 @@ Returns the state of each step:
   "team_key": "ENG",
   "claude_code": {"path": "/Users/alex/.local/bin/claude", "signed_in": true, "email": "alex@example.com", "org": "Example Inc."},
   "claude_desktop": false,
-  "gh": {"needed": true, "ok": false, "detail": "gh is not installed"},
-  "schedule": {"installed": false, "summary": "Weekdays at 8am, 10am, 12pm, 2pm and 4pm"}
+  "gh": {"needed": true, "state": "missing"}
 }
 ```
 
@@ -76,12 +75,13 @@ Returns the state of each step:
   - `unreachable`: Linear cannot be reached. `error` holds the reason.
 - The Linear client raises a new `LinearAuthError` (a kind of `LinearError`) when Linear refuses the key: HTTP 401, or a GraphQL error with the code `AUTHENTICATION_ERROR`. Other errors stay `LinearError`. The 401 text no longer says to run `todohub set-linear-key`, because the app shows it too.
 - `team_key` is the saved team, or `""`.
-- The teams for the select come from `GET /api/teams`, which exists.
+- `gh.state` is `ok`, `signed_out` or `missing`, and `null` when Dev tools are off.
+- The teams for the select come from `GET /api/teams`, after the key is saved. The schedule comes from `GET /api/settings`, which works without a key. Both endpoints exist.
 - Each check has a short timeout, so a slow `claude` or `gh` does not hold the screen.
 
 ### `PUT /api/setup/linear-key`
 
-The body is `{"key": "lin_api_…"}`. The backend asks Linear for the viewer and the teams with this key. When Linear accepts it, the backend saves the key in the Keychain and forgets the cached team data. When Linear refuses it, the reply is 400 with Linear's message, and nothing is saved. The key never goes in a log or in a reply.
+The body is `{"key": "lin_api_…"}`. The backend asks Linear for the viewer with this key. When Linear accepts it, the backend saves the key in the Keychain and forgets the cached team data. When Linear refuses it, the reply is 400 with the text in "Error texts", and nothing is saved. When Linear cannot be reached, the reply is 502, and nothing is saved. The key never goes in a log or in a reply.
 
 ### `POST /api/setup/claude-login`
 
@@ -95,7 +95,7 @@ The checks move out of `cli check` into functions that the CLI and the API share
 - **Claude Code sign-in:** `claude auth status --json` gives `loggedIn`, `email` and `orgName`. `claude_code.account_email` uses the same call.
 - **gh:** `gh auth status`, and "not installed" when the command is not found.
 
-`cli check` prints the same results as today.
+`cli check` prints the same results as today. One line is shorter: "GitHub (gh): not signed in" no longer repeats gh's own message.
 
 ### What does not change
 
@@ -122,7 +122,7 @@ The team uses `PUT /api/settings/linear`. The schedule uses `POST /api/settings/
 | The Keychain does not save the key | "The Keychain did not save the key: `<reason>`. Try again, and choose Always Allow if macOS asks." |
 | Claude Code not found | "Not found on this Mac." |
 | Claude Code not signed in | "Installed, but not signed in." |
-| Terminal does not open | "Could not open Terminal: `<reason>`." |
+| Terminal does not open | "Could not open the start script: `<reason>`." (the text that Start in Claude Code shows today) |
 
 ## Tests
 
@@ -133,7 +133,7 @@ Backend, with a fake Linear and a fake Keychain:
 - Claude Code not found, found and not signed in, found and signed in.
 - `gh` needed and not needed (Dev tools off).
 - `PUT /api/setup/linear-key`: a good key is saved; a refused key is not saved and gives 400; the reply never holds the key.
-- `cli check` still prints the same lines.
+- `cli check` prints the same lines (and the shorter gh line).
 
 App:
 
