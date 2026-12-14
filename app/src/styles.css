@@ -2278,3 +2278,6 @@ textarea.start-input { resize: vertical; line-height: 1.5; }
   white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto; }
 .cc-connectors { margin-top: 10px; max-width: 640px; }
 .cc-connectors ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.cc-term code { font-size: 11.5px; user-select: all; }
+.cc-term { margin-top: 6px; }
+.cc-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

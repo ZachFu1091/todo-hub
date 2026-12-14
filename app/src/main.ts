@@ -8,7 +8,7 @@ import { inTauri, notifyOnce, notifySweep, onDesktopEvent, setTrayCount, startTa
 import { applyTheme, currentTheme, nextTheme, onDaylightPhase, setTheme, themeIcon, themeLabel, themeOptions } from "./theme";
 import { hideButton, setupSidebar, sidebarEdge, toggleSidebar } from "./sidebar";
 import { daylightLocation, setDaylightLocation, sunTimes } from "./daylight";
-import { currentSchedule, currentSides, linearChoices, loadSettings, settingsView, showSection } from "./settings";
+import { currentSchedule, currentSides, linearChoices, linearSetupNeeded, loadSettings, settingsView, showSection } from "./settings";
 import { claudeBanner, loadClaude } from "./claude";
 import type { SettingsCtx } from "./settings";
 import { lockIcon, membersText } from "./teams";
@@ -4329,6 +4329,8 @@ function render() {
       head,
       state.error ? h("div", { class: "banner error" }, state.error) : "",
       state.tab !== "settings" ? claudeBanner(() => { showSection("claude"); goTab("settings"); }) : "",
+      state.tab !== "settings" && linearSetupNeeded() ? h("div", { class: "banner warn cc-banner" }, h("span", {}, linearSetupNeeded()),
+        h("button", { type: "button", class: "link-btn", onclick: () => { showSection("linear"); goTab("settings"); } }, "Set it up")) : "",
       state.tab === "inbox" && state.run.status !== "running" && problems.length
         ? h("div", { class: "banner warn" },
             ...problems.map((p) => h("div", {}, `${SOURCE_NAME[p.source]}: ${p.detail ?? "problem during the last sweep"}`)))
