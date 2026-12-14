@@ -534,6 +534,7 @@ A card that goes to a team other than yours, or that Claude recommends for one. 
 
 - **List item:** no border or fill at rest; hover shows a 60% Paper wash; selected becomes Paper with an accent-tinted border, the Selected row shadow and a 600 title. One line of 12px meta under the title.
 - **Reading pane:** Paper, Hairline border, 12px corners, 16px × 18px padding. The ID (a link), client or project, the 18px title, then one row of pills and fields, then actions above a hairline, then sections under uppercase labels. In the row, the client and project fields always show, each after a 12px Pencil label ("Client", "Project"), because the client's own project has the client's name. A "Milestone" field follows when the project has milestones. Client and project are pickers and Milestone is a select; the three are at most 165px wide, and the tooltip shows the whole value.
+- **Links in Markdown:** accent text with a 75% accent underline, 3px below the text. Hover makes the line full accent and 2px thick. Never color alone: the accent is too close to Ink.
 
 ### Client and project pickers (reading panes and Inbox cards)
 
@@ -541,11 +542,10 @@ About 110 clients and 150 projects: the menu has a filter box.
 
 - **Face:** looks like the Milestone select beside it: Paper, Hairline border, 6px corners, 13px Ink text cut with an ellipsis at 165px, and an up-down chevron in Pencil. While the menu is open, the border is accent. An empty one ("Internal", "No project") is a quiet empty field, with Pencil text.
 - **Open:** a click, Enter or Space on the face, or ⇧L (client) and ⇧P (project) in a reading pane or on the focused Inbox card.
-- **Menu:** the Menus style, 300px wide, under the face (above it when there is more room there). It follows the face when the page scrolls, and closes when the face leaves the window. At the top, a filter box in the field style ("Filter clients…"). Then the groups under 12px Pencil 600 heads, in a list that scrolls after 264px. Client: New client label, Open work, Other clients. Project: Current project (one that is not open), Own project, Open work, Other projects, Client projects. Under a hairline, outside the scroll: "Internal", or "No project" and "New project…". Last, a 12px Pencil line: ↑↓ move, ↵ pick, esc close.
-- **Rows:** 13px, 6px × 10px, Shaded Paper when active. The current value is 600 with an accent ✓. While the filter is empty, the first nine rows show their number key, unless a name starts with that digit.
+- **Menu:** the Menus style, 300px wide, under the face (above it when there is more room there). It follows the face when the page scrolls, and closes when the face leaves the window. At the top, a filter box in the field style ("Filter clients…"). Then the groups under 12px Pencil 600 heads, in a list that scrolls after 264px. Client: New client label, Open work, Other clients. Project: Current project (one that no other group lists, such as a completed one), Own project, Open work, Other projects, Client projects. Under a hairline, outside the scroll: "Internal", or "No project" and "New project…". Last, a 12px Pencil line: ↑↓ move, ↵ pick, esc close.
+- **Rows:** 13px, 6px × 10px, Shaded Paper with a 1px accent ring when active. The current value is 600 with an accent ✓. While the filter is empty, the first nine rows show their number key, unless a name starts with that digit.
 - **Filter:** finds any part of a name. The match is 600 on a 12% accent tint. When nothing matches, the list says "No client has “xyz”.", and ↵ picks nothing.
 - **Keys:** ↑↓ move (PageUp and PageDown by 8), ↵ picks, esc or Tab closes and saves nothing, and 1–9 pick a row while the filter is empty (a digit that starts a name types instead). After a pick, the focus goes back to the face, so the page keys work again.
-- **Links in Markdown:** accent text with a 75% accent underline, 3px below the text. Hover makes the line full accent and 2px thick. Never color alone: the accent is too close to Ink.
 
 ### Milestones (a project's view and the sidebar)
 

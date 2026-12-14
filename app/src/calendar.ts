@@ -547,8 +547,10 @@ export function calendarKey(e: KeyboardEvent): boolean {
       if (menu || !currentSides().client_side) return false;
       setSide((["all", "client", "dev"] as const)[Number(e.key) - 1]);
       break;
-    case "Enter": {      // Month: the focused chip, else the selected one
-      const id = (e.target as Element).closest?.<HTMLElement>(".cm-chip, .cm-li")?.dataset.id ?? (st.month ? i?.id : undefined);
+    case "Enter": {      // Month: the focused chip, else the selected one (Enter on another control is the control's own)
+      const at = e.target as Element;
+      const id = at.closest?.<HTMLElement>(".cm-chip, .cm-li")?.dataset.id
+        ?? (st.month && !at.closest?.("button, a, input, select, textarea") ? i?.id : undefined);
       if (!id) return false;
       openIssue(id);
       break;

@@ -271,7 +271,7 @@ select, input[type="date"] {
   background: var(--surface);
   font-size: 13px;
 }
-select.team, select.milestone { max-width: 165px; }
+:is(select.team, select.milestone, .pick-face) { max-width: 165px; }
 
 .banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 12px; font-size: 13px; }
 .banner.error { background: var(--bad-bg); color: var(--bad); }
@@ -416,6 +416,8 @@ input.date.due-today { color: var(--warn-ink); }
 .drop-menu .menu {
   position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 4; min-width: 190px;
   display: flex; flex-direction: column; padding: 4px;
+}
+:is(.drop-menu .menu, .pick-menu) {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
 }
@@ -1500,7 +1502,7 @@ button.ref:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bor
 
 /* ---- Client and project pickers (picker.ts): a face like the selects, and a menu with a filter box ---- */
 .pick-face {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 165px; min-width: 0;
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
   padding: 2px 6px 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
   font-size: 13px; line-height: 15px; color: var(--ink); text-align: left; cursor: default;     /* 21px, as WebKit's select */
 }
@@ -1510,8 +1512,6 @@ button.ref:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bor
 .pick-face[aria-expanded="true"] { border-color: var(--accent); }
 .pick-menu {
   position: fixed; z-index: 30; width: 300px; display: flex; flex-direction: column;     /* above the calendar popover */
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
 }
 .pick-filter {
   margin: 4px 4px 0; padding: 6px 8px; font-size: 13px; color: var(--ink);
@@ -1520,11 +1520,11 @@ button.ref:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bor
 .pick-filter:focus, .pick-filter:focus-visible { outline: none; border-color: var(--accent); }
 .pick-filter::placeholder { color: var(--muted); }
 .pick-list { position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
-.pick-head { padding: 8px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pick-list .pick-head { padding-top: 8px; }
 .pick-list > [role="group"]:first-child .pick-head { padding-top: 2px; }
 .pick-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; color: var(--ink); cursor: default; }
 .pick-row .v { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick-row.active { background: var(--surface-2); }
+.pick-row.active { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--accent); }
 .pick-row[aria-selected="true"] .v { font-weight: 600; }
 .pick-row .check { flex: none; color: var(--accent); }
 .pick-row kbd { flex: none; }
@@ -1557,7 +1557,7 @@ details.more[open] > summary { margin-bottom: 10px; }
 .pane-menu .menu button { white-space: nowrap; }   /* the menu grows to the left, under the right-aligned ⋯ */
 .pane-menu .menu .menu-link { display: block; padding: 6px 10px; border-radius: 6px; color: var(--ink); text-decoration: none; font-size: 13px; }
 .pane-menu .menu .menu-link:hover { background: var(--surface-2); }
-.pane-menu .menu .menu-head { padding: 6px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pane-menu .menu .menu-head, .pick-head { padding: 6px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .block-pop { gap: 8px; padding: 10px; min-width: 200px; }
 .block-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .drop-menu .menu.block-pop button.primary { justify-content: center; background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent); }
@@ -1958,7 +1958,7 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; user-selec
 
 /* ---- Pull requests: one next step per pull request; a stack sorts and shows as one unit --------- */
 .page-tabs button .count { font-weight: 400; }
-.prs .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
 .prs .i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
   vertical-align: -2px; margin-right: 4px; flex: none; }
 .prs .ok { color: var(--good); }

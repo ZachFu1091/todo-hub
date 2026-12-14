@@ -3,7 +3,6 @@ import { api, ApiError, isOff, waitForBackend } from "./api";
 import { copyText, h, link, loadPref, modal, pageHead, savePref, svg } from "./dom";
 import type { Child } from "./dom";
 import { closePicker, picker } from "./picker";
-import type { PickGroup } from "./picker";
 import { insightsView, invalidateInsights, showSweepHistory } from "./insights";
 import { loadPulls, pullsCount, pullsKey, pullsView, setupPulls } from "./pulls";
 import { inTauri, notifyOnce, notifySweep, onDesktopEvent, setTrayCount, startTab } from "./desktop";
@@ -16,7 +15,7 @@ import { lockIcon, membersText } from "./teams";
 import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, groupMark, taskAvatar } from "./avatars";
 import type { Category } from "./avatars";
 import { closedType, dueLabel, isInOwnProject, isoDay, isOpen, localToday, when } from "./issues";
-import { detailBody, details, loadDetail, paneKey, postToUndoIn, rebuildKeepingPane, setDescription, setupPane, titleField } from "./pane";
+import { detailBody, details, loadDetail, PANE_KEYS, paneKey, postToUndoIn, rebuildKeepingPane, setDescription, setupPane, titleField } from "./pane";
 import { closeStart, dismissStart, forgetStart, isStartOpen, reviewTargets, setupStart, startItems, startPopover } from "./start";
 import { renderMarkdown } from "./markdown";
 import { installUpdate, RELEASES_URL, update, watchForUpdates } from "./update";
@@ -742,13 +741,6 @@ function priorityPill(value: number, onChange: (v: number) => void): HTMLElement
   return el;
 }
 
-/** An empty choice (no milestone) stays quiet until hover or focus, like an empty client or project. */
-function quietSelect(el: HTMLSelectElement): HTMLSelectElement {
-  const sync = () => el.classList.toggle("quiet-empty", !el.value);
-  el.addEventListener("change", sync);
-  sync();
-  return el;
-}
 
 function statusPill(i: Issue, onChange: (stateId: string) => void): HTMLElement {
   // Every status the team has, as in Linear's menu; Canceled and Duplicate take the issue off the
@@ -774,22 +766,19 @@ function noTypeAhead(e: KeyboardEvent) {
   if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey) e.preventDefault();
 }
 
-/** Groups with a name, in order; empty ones are left out by the picker's filter. */
-const pickGroups = (...groups: [string, string[]][]): PickGroup[] => groups.map(([head, values]) => ({ head, values }));
-
 /** Clients with open work first (the sidebar's order), then the other clients; "Internal" is pinned
  *  under the list, away from the first client. ⇧L opens it. */
 function clientPicker(value: string | null, onChange: (v: string | null) => void, newName: string | null = null, focusKey?: string) {
   return picker({
-    name: "Client", key: "⇧L", paneKey: "client", focusKey, value, onPick: onChange,
+    name: "Client", key: "⇧L", focusKey, value, onPick: onChange,
     text: (v) => v === NEW_CLIENT ? `${newName} (new)` : v ?? "Internal",
     groups: () => {
       // A label newer than the loaded list (or none loaded) still shows as the issue's client.
       const known = state.meta?.client_labels ?? [];
       const labels = value && value !== NEW_CLIENT && !known.includes(value) ? [value, ...known] : known;
       const work = sidebarClients().map((c) => c.name).filter((n) => labels.includes(n));
-      return pickGroups(["New client label", newName ? [NEW_CLIENT] : []], ["Open work", work],
-        [work.length ? "Other clients" : "Clients", labels.filter((l) => !work.includes(l))]);
+      return [["New client label", newName ? [NEW_CLIENT] : []], ["Open work", work],
+        [work.length ? "Other clients" : "Clients", labels.filter((l) => !work.includes(l))]];
     },
     pinned: () => [null],
   });
@@ -808,7 +797,7 @@ function newClientBox(name: string, verb: string): HTMLElement {
  *  "No project" and "New project…" are pinned under the list. ⇧P opens it. */
 function projectPicker(value: string | null, client: string | null, onChange: (v: string | null) => void, focusKey?: string) {
   return picker({
-    name: "Project", key: "⇧P", paneKey: "project", focusKey, value, onPick: onChange,
+    name: "Project", key: "⇧P", focusKey, value, onPick: onChange,
     text: (v) => v ?? "No project",
     groups: () => {
       // The list holds open projects only; an issue in a completed or canceled one still shows it.
@@ -818,9 +807,9 @@ function projectPicker(value: string | null, client: string | null, onChange: (v
       const work = sidebarProjects().map((p) => p.name).filter((n) => open.includes(n) && n !== own && !(client && clients.has(n)));
       const rest = open.filter((p) => p !== own && !work.includes(p) && !clients.has(p));
       const clientProjects = client ? [] : open.filter((p) => clients.has(p) && !work.includes(p));
-      const closed = value && ![own, ...work, ...rest, ...clientProjects].includes(value) ? [value] : [];
-      return pickGroups(["Current project", closed], ["Own project", own ? [own] : []], ["Open work", work],
-        [own || work.length ? "Other projects" : "Projects", rest], ["Client projects", clientProjects]);
+      const extra = value && ![own, ...work, ...rest, ...clientProjects].includes(value) ? [value] : [];
+      return [["Current project", extra], ["Own project", own ? [own] : []], ["Open work", work],
+        [own || work.length ? "Other projects" : "Projects", rest], ["Client projects", clientProjects]];
     },
     // The old pick stays until the new project exists.
     pinned: (typed) => [null, { label: typed ? `New project “${typed}”…` : "New project…", run: (name, pick) => newProjectDialog(pick, name) }],
@@ -831,7 +820,7 @@ function projectPicker(value: string | null, client: string | null, onChange: (v
 function newProjectDialog(onChange: (v: string) => void, name = "") {
   const input = h("input", {
     type: "text", placeholder: "Project name", "aria-label": "Project name", value: name,
-    onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.isComposing) void create(); },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.isComposing && !e.repeat) void create(); },     // a held ↵ from the menu must not create it
   }) as HTMLInputElement;
   const go = h("button", { class: "primary", onclick: () => void create() }, "Create") as HTMLButtonElement;
   const close = modal("New project", h("div", { class: "confirm-body" },
@@ -3746,11 +3735,13 @@ function milestoneSelect(project: string | null, value: string | null, onChange:
   const listed = milestonesOf(project).filter((m) => !m.done || m.name === value);
   const extra = value && !listed.some((m) => m.name === value) ? value : null;
   const title = (v: string | null) => v ? `Milestone: ${v}` : "Milestone";
-  return quietSelect(h("select", {
-    class: "milestone", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
+  // "No milestone" stays quiet until hover or focus, like an empty client or project.
+  return h("select", {
+    class: value ? "milestone" : "milestone quiet-empty", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
     onchange: (e: Event) => {
       const select = e.target as HTMLSelectElement;
       select.title = title(select.value || null);
+      select.classList.toggle("quiet-empty", !select.value);
       onChange(select.value || null);
     },
   },
@@ -3758,7 +3749,7 @@ function milestoneSelect(project: string | null, value: string | null, onChange:
     ...listed.map((m) => h("option", { value: m.name, selected: m.name === value },
       [m.name, m.target_date ? shortDay(m.target_date) : "", m.next ? "next" : ""].filter(Boolean).join(" · "))),
     h("option", { value: "", selected: !value }, "No milestone"),
-  ) as HTMLSelectElement);
+  );
 }
 
 // ---- by status ------------------------------------------------------------------------------
@@ -4275,7 +4266,7 @@ const settingsCtx: SettingsCtx = {
 let renderedTab: Tab | null = null;      // the tab that render() drew last
 
 function render() {
-  closePicker();
+  if (state.tab !== renderedTab) closePicker();      // a re-render on the same tab keeps the menu and what is typed in it
   if (state.tab === "client" || state.tab === "dev" || state.tab === "today" || state.tab === "calendar") ensureSlips();
   ensureLogos([...state.candidates.map((c) => c.client_label), ...state.issues.map((i) => i.client)]);
   renderHeader();
@@ -4584,9 +4575,10 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".overlay")) return;
-  if (e.key === "p" && state.balanceOpen) return;      // one popover at a time
+  const typed = e.shiftKey ? e.key : e.key.toLowerCase();      // Caps Lock alone gives "P" too
+  if (typed === "p" && state.balanceOpen) return;      // one popover at a time
   // preventDefault: the key must not also type into the field it just focused.
-  if ((state.tab === "today" || state.tab === "calendar" || issueList) && paneKey(e.shiftKey ? e.key : e.key.toLowerCase())) { e.preventDefault(); return; }       // Caps Lock alone gives "P" too
+  if ((state.tab === "today" || state.tab === "calendar" || issueList) && paneKey(typed)) { e.preventDefault(); return; }
 
   // An open status or priority menu takes the next digit.
   const pill = document.querySelector<HTMLDetailsElement>("details.pill-menu[open]");
@@ -4644,7 +4636,7 @@ document.addEventListener("keydown", (e) => {
       break;
     case "s": if (c) { closeMenus(); const m = focusedCard()?.querySelector<HTMLDetailsElement>("details.snooze-menu"); if (m) m.open = true; } break;
     case "L": case "P":         // Caps Lock alone gives "L" too; preventDefault: the key must not type into the filter
-      if (e.shiftKey && c) { e.preventDefault(); focusedCard()?.querySelector<HTMLElement>(`[data-pane="${e.key === "L" ? "client" : "project"}"]`)?.click(); }
+      if (e.shiftKey && c) { e.preventDefault(); focusedCard()?.querySelector<HTMLElement>(`[data-pane="${PANE_KEYS[e.key]}"]`)?.click(); }
       break;
     default: return;
   }

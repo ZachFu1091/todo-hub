@@ -3,38 +3,34 @@ import { h, svg } from "./dom";
 
 /** A pinned row that does something instead of picking a value ("New project…"). */
 export type PickAction = { label: string; run: (typed: string, pick: (v: string) => void) => void };
-export type PickGroup = { head: string; values: string[] };
 
 let ids = 0, closeOpen: (() => void) | null = null;
 const LIST_MAX = 264;          // px: about nine rows and two group heads
 
-/** Closes the open menu: a re-render takes its face away. */
+/** Closes the open menu: a page change takes its face away. */
 export function closePicker() { closeOpen?.(); }
 
-/** The face reads like a select. A click (or a key that clicks it) opens a menu under it: a filter box
- *  that matches any part of a name, the groups, then the pinned rows under the scroll. ↑↓ move, ↵ picks,
- *  esc or Tab closes and saves nothing, 1–9 pick a row while the filter is empty. After a pick the
- *  focus goes back to the face. The face keeps its own value, so it works in cards that are not
- *  re-rendered. The menu lives in the body, so a scrolling pane does not cut it off. */
+/** The menu lives in the body, so a scrolling pane cannot cut it off. The face shows a pick at once,
+ *  while the save is still on its way. */
 export function picker(o: {
-  name: string;                                   // "Client": the face's label, and "Filter clients…"
+  name: string;                                   // "Client": the face's label, its data-pane ("client") and "Filter clients…"
   value: string | null;
   text: (v: string | null) => string;             // what a value shows, in the face and in the rows
-  groups: () => PickGroup[];
+  groups: () => [string, string[]][];             // [head, values]; an empty group is left out
   pinned: (typed: string) => (string | null | PickAction)[];
   onPick: (v: string | null) => void;
   focusKey?: string;
-  paneKey: string;                                // data-pane, for the key that opens it
-  key: string;                                    // that key, for the tooltip
+  key: string;                                    // the key that opens it, for the tooltip
 }): HTMLButtonElement {
   const id = `pick${++ids}`, noun = o.name.toLowerCase();
-  let cur = o.value, menu: HTMLElement | null = null, active = -1, up = false, leads = new Set<string>();
+  let cur = o.value, menu: HTMLElement | null = null, active = -1, up = false, fills = 0;
+  let groups: [string, string[]][] = [], leads = new Set<string>();
   let rows: { el: HTMLElement; item: string | null | PickAction; pinned: boolean }[] = [];
   const isAction = (x: string | null | PickAction): x is PickAction => typeof x === "object" && x !== null;
 
   const face = h("button", {
-    type: "button", class: "pick-face", "aria-haspopup": "listbox", "aria-expanded": "false",
-    "data-focus": o.focusKey, "data-pane": o.paneKey,
+    type: "button", class: "pick-face", "aria-haspopup": "dialog", "aria-expanded": "false",
+    "data-focus": o.focusKey, "data-pane": noun,
     onmousedown: (e: Event) => { if (menu) e.preventDefault(); },       // the filter keeps the focus, so this click closes
     onclick: () => (menu ? close(true) : open()),
   });
@@ -48,6 +44,7 @@ export function picker(o: {
   filter.setAttribute("autocorrect", "off");
   const list = h("div", { class: "pick-list" });
   const pins = h("div", { class: "pick-pinned", role: "group" });
+  const status = h("div", { class: "vh", role: "status" });        // VoiceOver hears how many rows the filter finds
 
   function paint() {
     const text = o.text(cur);
@@ -62,46 +59,50 @@ export function picker(o: {
     if (menu) return;
     filter.value = "";
     // A click in the menu (a head, the scrollbar, the footer) must not blur the filter and close it.
-    menu = h("div", { class: "pick-menu", onmousedown: (e: Event) => { if (e.target !== filter) e.preventDefault(); } }, filter,
+    menu = h("div", { class: "pick-menu", role: "dialog", "aria-label": o.name,
+      onmousedown: (e: Event) => { if (e.target !== filter) e.preventDefault(); } }, filter, status,
       h("div", { id: `${id}-list`, role: "listbox", "aria-label": `${o.name}s` }, list, pins),
       h("div", { class: "pick-foot", "aria-hidden": "true" },
         h("span", {}, h("kbd", {}, "↑↓"), " move"), h("span", {}, h("kbd", {}, "↵"), " pick"), h("span", {}, h("kbd", {}, "esc"), " close")));
     face.scrollIntoView({ block: "nearest" });       // ⇧P can open a field below the fold (a narrow page)
     // A digit that starts a name types into the filter; the other digits pick a row.
-    leads = new Set(o.groups().flatMap((g) => g.values.map((v) => o.text(v)[0])).filter((c) => /\d/.test(c)));
+    groups = o.groups().filter(([, values]) => values.length);       // they cannot change while the filter has the focus
+    leads = new Set(groups.flatMap(([, values]) => values.map((v) => o.text(v)[0])).filter((c) => /\d/.test(c)));
     document.body.append(menu);
     closeOpen = closeThis;
     face.closest("label")?.addEventListener("mousedown", hold);
     face.setAttribute("aria-expanded", "true");
-    fill(true);
+    fill();
     place();
     filter.focus({ preventScroll: true });
     addEventListener("scroll", onScroll, true);
     addEventListener("resize", onResize);
   }
 
-  function fill(first = false) {
+  function fill() {
     const typed = filter.value.trim(), q = typed.toLowerCase();
     rows = [];
+    fills++;          // new option ids, so each new active row is read out
     // In each group, names that start with the text come first, then words that do, then the rest.
     const rank = (v: string) => { const t = o.text(v).toLowerCase(); return t.startsWith(q) ? 0 : t.includes(` ${q}`) ? 1 : t.includes(q) ? 2 : 3; };
-    const groups = o.groups()
-      .map((g) => ({ head: g.head, values: q ? g.values.map((v) => [rank(v), v] as const).filter(([r]) => r < 3)
-        .sort((a, b) => a[0] - b[0]).map(([, v]) => v) : g.values }))
-      .filter((g) => g.values.length);
-    list.replaceChildren(...groups.map((g, n) => h("div", { role: "group", "aria-labelledby": `${id}-g${n}` },
-      h("div", { class: "pick-head", id: `${id}-g${n}` }, g.head), ...g.values.map((v) => row(v, q, false)))));
-    if (!rows.length) list.append(h("div", { class: "pick-empty" }, `No ${noun} has “${typed}”.`));
-    const found = rows.length;
+    const shown = groups
+      .map(([head, values]) => [head, q ? values.map((v) => [rank(v), v] as const).filter(([r]) => r < 3)
+        .sort((a, b) => a[0] - b[0]).map(([, v]) => v) : values] as const)
+      .filter(([, values]) => values.length);
+    list.replaceChildren(...shown.map(([head, values], n) => h("div", { role: "group", "aria-labelledby": `${id}-g${n}` },
+      h("div", { class: "pick-head", id: `${id}-g${n}` }, head), ...values.map((v) => row(v, q, false)))));
+    const found = rows.length, none = `No ${noun} has “${typed}”.`;
+    if (!found) list.append(h("div", { class: "pick-empty" }, none));
+    status.textContent = found ? `${found} ${found === 1 ? noun : `${noun}s`}` : none;
     pins.replaceChildren(...o.pinned(typed).map((p) => row(p, "", true)));
     // A filter that finds nothing picks nothing on ↵: a typo must not clear the field.
-    setActive(q ? (found ? 0 : -1) : Math.max(0, rows.findIndex((r) => r.item === cur)), first);
+    setActive(q ? (found ? 0 : -1) : Math.max(0, rows.findIndex((r) => r.item === cur)));
   }
 
   function row(item: string | null | PickAction, q: string, pinned: boolean): HTMLElement {
     const n = rows.length, text = isAction(item) ? item.label : o.text(item), on = !isAction(item) && item === cur;
     const at = q ? text.toLowerCase().indexOf(q) : -1;
-    const el = h("div", { id: `${id}-o${n}`, role: "option", class: "pick-row", "aria-selected": String(on),
+    const el = h("div", { id: `${id}-${fills}-${n}`, role: "option", class: "pick-row", "aria-selected": String(on),
       onmousemove: () => { if (active !== n) setActive(n); },
       onclick: () => choose(n) },
       at < 0 ? h("span", { class: "v", title: text }, text)
@@ -126,12 +127,12 @@ export function picker(o: {
   }
 
   function keys(e: KeyboardEvent) {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;       // WebKit sends the ↵ that ends an IME composition as 229
     const step = ({ ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 } as Record<string, number>)[e.key];
     if (step) setActive(Math.max(0, Math.min(rows.length - 1, active + step)));
     else if (e.key === "Enter") { if (rows[active]) choose(active); }
     else if (e.key === "Escape" || e.key === "Tab") close(true);
-    else if (/^[1-9]$/.test(e.key) && !filter.value && !leads.has(e.key)) { const n = Number(e.key) - 1; if (rows[n] && !rows[n].pinned) choose(n); }
+    else if (/^[1-9]$/.test(e.key) && !filter.value.trim() && !leads.has(e.key)) { const n = Number(e.key) - 1; if (rows[n] && !rows[n].pinned) choose(n); }
     else return;
     e.preventDefault();
     e.stopPropagation();       // the page keys (↑↓ in a list, esc) must not act too
@@ -155,10 +156,12 @@ export function picker(o: {
   function place() {
     if (!menu) return;
     const f = face.getBoundingClientRect(), below = innerHeight - f.bottom - 12, above = f.top - 12;
+    list.style.height = "";
     list.style.maxHeight = `${LIST_MAX}px`;
     const natural = menu.offsetHeight;
     up = natural > below && above > below;
     list.style.maxHeight = `${Math.max(96, Math.min(LIST_MAX, (up ? above : below) - (natural - list.offsetHeight)))}px`;
+    if (up) list.style.height = `${list.offsetHeight}px`;        // its bottom stays on the face while the filter narrows it
     move();
     if (rows[active]) setActive(active, true);
   }
