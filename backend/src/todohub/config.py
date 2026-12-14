@@ -257,9 +257,9 @@ class Settings:
         )
 
     def without(self, *sources: str) -> "Settings":
-        """A copy with these claude.ai sources turned off, for a sweep that can't read them."""
+        """A copy with these claude.ai sources (keys of SOURCE_FIELDS) turned off, for a sweep that can't read them."""
         from dataclasses import replace
-        return replace(self, **{f"{s}_tools": [] for s in sources})
+        return replace(self, **{SOURCE_FIELDS[s][0]: [] for s in sources})
 
     @property
     def periscope_on(self) -> bool:
@@ -487,8 +487,15 @@ def get_linear_key() -> str:
 
     key = keyring.get_password(KEYRING_SERVICE, KEYRING_LINEAR)
     if not key:
-        raise RuntimeError("No Linear API key. Run `/Applications/TodoHub.app/Contents/MacOS/todohub-backend cli set-linear-key` (or `todohub set-linear-key` from source) first.")
+        raise RuntimeError(f"No Linear API key. In Terminal, run {set_key_command()}")
     return key
+
+
+def set_key_command() -> str:
+    """The command that saves the Linear key, for this install: the app's own binary, or Python from a checkout."""
+    import shlex
+    from .selfcmd import self_command
+    return f"`{shlex.join([*self_command('cli'), 'set-linear-key'])}`"
 
 
 def set_linear_key(key: str) -> None:

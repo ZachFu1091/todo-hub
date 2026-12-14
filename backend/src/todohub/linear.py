@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from .categories import categorize
-from .config import Settings
+from .config import Settings, set_key_command
 
 log = logging.getLogger("todohub.linear")
 
@@ -100,7 +100,7 @@ class Linear:
         except httpx.HTTPError as exc:
             raise LinearError(f"Can't reach Linear: {exc}") from exc
         if resp.status_code == 401:
-            raise LinearError("Linear rejected the API key (401). Run `todohub set-linear-key` again.")
+            raise LinearError(f"Linear rejected the API key (401). In Terminal, run {set_key_command()}")
         if resp.status_code >= 400 and not resp.headers.get("content-type", "").startswith("application/json"):
             raise LinearError(f"Linear returned HTTP {resp.status_code}.")
         body = resp.json()

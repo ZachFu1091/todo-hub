@@ -665,34 +665,6 @@ def _exclusive(settings: Settings, name: str):
         lock_file.close()
 
 
-# The connector each claude.ai source reads, as Claude Code names it in /mcp.
-SOURCE_CONNECTORS = {"slack": "Slack", "gmail": "Gmail", "grain": "Grain", "calendar": "Google Calendar",
-                     "hubspot": "HubSpot"}
-
-
-def missing_connectors(settings: Settings) -> dict[str, str]:
-    """The enabled claude.ai sources whose tools Claude Code doesn't load, each with what to do. A start-up check
-    (a few seconds, no model call) lists the tools a sweep would get. Without it, a sweep runs with no tools for
-    that source, and the source shows only "Not reported by the sweep." Empty when the check itself fails: the
-    sweep then runs as before and says why it failed."""
-    try:
-        cmd = connectors.init_only(claude_command(settings, "Reply with OK.", json.dumps(mcp_config(settings, 0))))
-        loaded = set(connectors.init_event(settings, cmd=cmd).get("tools") or [])
-    except connectors.DiscoveryError as exc:
-        log.warning("The connector check failed, so the sweep runs without it: %s", exc)
-        return {}
-    out = {}
-    for source, tools in (("slack", settings.slack_tools), ("gmail", settings.gmail_tools),
-                          ("grain", settings.grain_tools), ("calendar", settings.calendar_tools),
-                          ("hubspot", settings.hubspot_tools)):
-        if tools and not loaded & set(tools):
-            name = SOURCE_CONNECTORS[source]
-            out[source] = (f"Claude Code didn't load the claude.ai {name} connector, so it wasn't read. In Terminal, "
-                           f"run `claude`, then `/mcp`, and check that {name} is connected. If it isn't listed, run "
-                           f"`/logout` and `/login` with the claude.ai account where {name} is connected.")
-    return out
-
-
 def _invoke_claude(settings: Settings, run_id: int, prompt: str, log_path: Path, header: str) -> dict:
     """Run headless Claude Code once with the read-only allowlist. Never raises. ``connector_failure``
     is how its claude.ai connector fetch ended (``outage.connector_failure``)."""
@@ -717,9 +689,7 @@ def _invoke_claude(settings: Settings, run_id: int, prompt: str, log_path: Path,
         try:
             result = json.loads(proc.stdout)
         except json.JSONDecodeError:
-            out["error"] = f"Claude Code exited {proc.returncode} without JSON output: {proc.stderr.strip()[:500]}"
-            if "unknown option" in proc.stderr:
-                out["error"] += " Your Claude Code may be too old for TodoHub: run `claude update`."
+            out["error"] = outage.no_result_error(proc.returncode, proc.stderr)
             return out
         out["result"] = result
         out["cost"], out["turns"] = result.get("total_cost_usd"), result.get("num_turns")
@@ -780,16 +750,10 @@ def run_sweep(settings: Settings, trigger: str = "manual", only: str | None = No
             scopes[str(run_id)] = only
         db.set_meta("run_scopes", scopes)
 
-        # A source whose connector Claude Code doesn't load fails here, with what to do, and the sweep skips it.
-        missing = missing_connectors(settings) if only != "github" else {}
-        for source, detail in missing.items():
-            db.report_source_status(run_id, source, False, detail, None)
-        if missing:
-            settings = settings.without(*missing)
-        if only and only in missing:        # nothing left to read
+        settings, missing = connectors.skip_missing(settings, db, run_id)
+        if only in missing:                 # a Check now with nothing left to read
             db.finish_run(run_id, "error", error=missing[only])
             return db.get_run(run_id, with_sources=True) or {}
-
         open_issues = refresh_linear_context(settings, db)
         recheck_pending(settings, db, open_issues)
         if settings.github_reviews:
@@ -826,11 +790,7 @@ def run_sweep(settings: Settings, trigger: str = "manual", only: str | None = No
 
         statuses = {s["source"]: s for s in db.get_run(run_id, with_sources=True)["sources"]}
         hit_card_limit = db.has_hit_card_limit(run_id)
-        # Claude Code never got going (not found, a flag it doesn't know, timed out, no JSON): say why on each
-        # source, instead of "Not reported", which reads as a problem with the source itself.
-        unreported = (CARD_LIMIT_DETAIL if hit_card_limit
-                      else f"Claude Code didn't run: {out['error']}" if not out["result"] and out["error"]
-                      else "Not reported by the sweep.")
+        unreported = outage.unreported_detail(out["result"], out["error"], hit_card_limit and CARD_LIMIT_DETAIL)
         for source in settings.enabled_sources():
             if source not in statuses:
                 db.report_source_status(run_id, source, hit_card_limit, unreported, None)
