@@ -3,7 +3,7 @@ _Requested by **Zach** · [project thread](https://claude.ai/code/project/chan_0
 
 On a new setup, most sources failed every sweep, and the app never said why. Each fix below turns a silent failure into a message that says what to do.
 
-Versions: TodoHub 0.18.0. Claude Code 2.1.345 for problem 2; the Dec 9 version for problem 1 isn't in the logs (it was older than `--restricted`).
+Versions (from install dates; the logs don't record them): problem 1 ran Claude Code 2.1.221, the only older version on the Mac. Problem 2 ran Claude Code 2.1.345. TodoHub was 0.18 or 0.19; it updated around then.
 
 ## 1. Every source said "Not reported by the sweep."
 
@@ -11,7 +11,7 @@ Versions: TodoHub 0.18.0. Claude Code 2.1.345 for problem 2; the Dec 9 version f
 
 **Problem:** My Claude Code was too old for `--restricted`. It exited at once, and TodoHub gave every source the same "Not reported by the sweep."
 
-**Log** (`sweep-20261209-084426.log` and `-084458.log`): stderr `error: unknown option '--restricted'`. Nothing under `--- claude.ai connectors ---`, since Claude Code quit before fetching.
+**Log** (`sweep-20261209-084426-528667.log` and `sweep-20261209-084458-751193.log`): stderr `error: unknown option '--restricted'`. Nothing under `--- claude.ai connectors ---`, since Claude Code quit before fetching.
 
 **Fix:** When Claude Code returns no result, each unreported source shows "The sweep stopped before reading this source." and the error. For an unknown option, the error leads with "Your Claude Code is too old for TodoHub. In Terminal, run `claude update`."
 
@@ -21,12 +21,12 @@ Versions: TodoHub 0.18.0. Claude Code 2.1.345 for problem 2; the Dec 9 version f
 
 **Problem:** Claude Code was signed in to another claude.ai account, so it loaded no Gmail or Calendar tools. Claude had nothing to call, so it never reported those sources. For Calendar it tried Composio instead, which the sweep blocks.
 
-**Log** (`sweep-20261213-162543.log`, wrong account):
+**Log** (`sweep-20261213-162543-009364.log`, wrong account):
 ```
 [claudeai-mcp] Fetching from https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true
 [claudeai-mcp] Fetched 9 servers
 ```
-After `/logout` and `/login` (`sweep-20261213-165305.log`): `Fetched 29 servers`, and Gmail and Calendar worked. The fetch succeeded both times, so nothing flagged the missing connectors.
+After `/logout` and `/login` (`sweep-20261213-165305-844772.log`): `Fetched 29 servers`, and Gmail and Calendar worked. The fetch succeeded both times, so nothing flagged the missing connectors.
 
 **Fix:** Before each sweep, a start-up check lists the tools Claude Code loads (a few seconds, no model call). A source whose connector isn't loaded fails with: run `claude`, then `/mcp`; if it's missing, `/logout` and `/login`. If the connector loaded but none of its allowed tools exist, the message says to pick its tools again instead. The sweep skips that source. During a connector outage the check skips nothing, and the sweep reports the outage as before.
 
