@@ -4464,9 +4464,13 @@ function focusedCard(): HTMLElement | null {
   return document.querySelector(`.card[data-id="${state.focus}"]`);
 }
 
+const DOCS_URL = "https://github.com/tdody/todo-hub/blob/main/docs";
+
 function showShortcuts() {
-  modal("Keyboard shortcuts", h("table", { class: "stats" },
-    h("tbody", {}, ...SHORTCUTS.filter(([, , isOn]) => !isOn || isOn()).map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v))))));
+  modal("Keyboard shortcuts", h("div", { class: "shortcuts" }, h("table", { class: "stats" },
+    h("tbody", {}, ...SHORTCUTS.filter(([, , isOn]) => !isOn || isOn()).map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
+    [link("Guide ↗", `${DOCS_URL}/guide.md`, "ghost-btn small-btn"),
+     link("Where your data goes ↗", `${DOCS_URL}/data-flow.md`, "ghost-btn small-btn")]);
 }
 
 // Swapping what's under the pointer before it's released would lose the click.

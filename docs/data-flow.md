@@ -1,0 +1,58 @@
+# Where your data goes
+
+This page tells what TodoHub reads, what it keeps, and where each piece goes. It describes the current version. For setup and daily use, read the [guide](guide.md).
+
+## The short answer
+
+- TodoHub runs on your Mac. It has no server of its own.
+- It reads your apps through Claude Code, with your own Claude sign-in. Claude reads them, so their content goes through Anthropic, under your Claude plan.
+- A task goes to Linear only when you click **Approve**. TodoHub never sends a message, and it never posts to Slack.
+
+## For each source
+
+| Source | What TodoHub reads | What stays on your Mac | What goes to Linear, when you click Approve |
+|---|---|---|---|
+| Slack | Messages to you, messages that @-mention you, your own messages, and their threads | The card: title, why, a short excerpt, the sender and a link | The title, why, the excerpt as a quote, the sender and the link |
+| Gmail | Emails that a person wrote to you, your sent emails, and Google Docs emails that assign you an action item or mention you | Same as Slack | Same as Slack |
+| Grain | The action items and notes of the meetings that you attended | Same as Slack | Same as Slack |
+| Google Calendar | Your events today and on the next workday | Today's agenda, and a prep card for each meeting with people outside your company | The prep task and its steps |
+| HubSpot | Tickets assigned to you, and notes that name you | Same as Slack | Same as Slack |
+| Linear | Your open issues, the client labels, projects, milestones and statuses, and the @-mentions on your issues | A copy of them | Your edits, status changes and decisions. **Start** adds a comment to the issue |
+| GitHub (`gh`) | Review requests, and your open pull requests | A copy of them | A review task, only when you approve its card |
+| A note that you type | Your text | The card | Same as Slack |
+
+About the excerpt:
+
+- The excerpt is the short piece of the source message that the card shows.
+- **Settings → Linear → Quote the excerpt** is on by default. Turn it off, and the issue has only a link to the source.
+- An issue in a private team that is not yours never gets the excerpt.
+
+Who sees an issue in Linear: everyone who can see its team. For a private team, only its members.
+
+## Other places
+
+- **Anthropic.** Each read, capture, plan, note and wrap-up is a Claude Code run. The run sends Claude the source content that it reads, and a prompt with the list of your open Linear issues. Block time, Save as Gmail draft and the names of new Claude sessions are Claude runs too.
+- **The web.** To show a client's logo, TodoHub sends the client's website domain to Google's and DuckDuckGo's icon services. The domains come from `client_domains.json` in your settings folder.
+- **Dead Man's Snitch** (optional). When you set `snitch_url`, each read sends Claude's short summary of the read (up to 250 characters).
+- **Checks that send nothing about you.** The update check reads the newest release from GitHub. When a connector fails, TodoHub reads Anthropic's status page.
+
+## Writes outside Linear
+
+Each one runs only when you click it:
+
+- **Block time** adds one event to your Google Calendar. Its title has no addresses or links.
+- **Save as Gmail draft** saves a draft reply in the original thread. Nothing is sent.
+- **Copy and open in Slack** copies the reply and opens Slack. You send it yourself.
+
+## What is on your Mac
+
+Everything is in `~/Library/Application Support/TodoHub`:
+
+- `todohub.db`: the cards, your decisions and their reasons, the runs and their cost, and copies of your Linear issues and today's agenda.
+- `logs/`: one log for each run. A log holds the prompt and Claude's final answer. The prompt has the titles of your open issues, and the text of your Linear mentions. The log does not hold the Slack, email, meeting, calendar or HubSpot content that Claude read, except what Claude's final answer repeats.
+- `logos/`: the client logos.
+- `config.toml`, `settings.json` and `client_domains.json`: your settings.
+
+The Linear key is in your macOS Keychain. It goes only to Linear.
+
+Sweeps can only read. TodoHub gives Claude only the read tools of each app, and it blocks the write tools by name. The README's [Safety model](../README.md#safety-model) has the details.

@@ -1,0 +1,88 @@
+# TodoHub guide
+
+This guide is for people who use TodoHub. It needs no code. The [README](../README.md) is for developers.
+
+To see where your data goes, read [Where your data goes](data-flow.md).
+
+## What TodoHub does
+
+TodoHub reads Slack, Gmail, Grain, Google Calendar, HubSpot, Linear and GitHub for you, a few times each workday. It finds the tasks in them: asks, your promises, meeting action items, deadlines and review requests. Each task waits in the **Inbox** as a card. A card goes to Linear only when you click **Approve**.
+
+## Before you start
+
+You need:
+
+- A Mac with Apple Silicon.
+- Claude Code, installed and signed in. In Terminal, `claude --version` must show a version.
+- The apps that you want TodoHub to read, connected at [claude.ai/settings/connectors](https://claude.ai/settings/connectors): Slack, Gmail, Grain, Google Calendar and HubSpot. TodoHub reads only the ones you connect.
+- A Linear personal API key. Make it in Linear: **Settings → Account → Security & Access → Personal API keys**.
+- Optional: `gh`, the GitHub command line, signed in. It adds GitHub review requests and the **Pull requests** tab.
+
+## Install
+
+1. Download the `.dmg` from the [newest release](https://github.com/tdody/todo-hub/releases/latest).
+2. Open it, and drag **TodoHub** to **Applications**.
+3. Apple did not sign TodoHub. Before the first open, run this command one time in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/TodoHub.app
+   ```
+
+   If macOS said that TodoHub "is damaged" or "could not be verified", run the command, then open TodoHub again.
+
+## Set up
+
+1. Run these commands in Terminal:
+
+   ```bash
+   todohub=/Applications/TodoHub.app/Contents/MacOS/todohub-backend
+   $todohub cli init
+   ```
+
+   This makes your settings folder: `~/Library/Application Support/TodoHub`.
+2. Open `config.toml` in that folder. Under `[linear]`, set `team_key` to your Linear team's key, for example `"ENG"`.
+3. Save your Linear key, then check the setup:
+
+   ```bash
+   $todohub cli set-linear-key
+   $todohub cli check
+   ```
+
+   `check` tests Linear, Claude Code, `gh`, the schedule and your settings. Fix each problem that it shows, then run it again.
+4. Open TodoHub. In **Settings → Schedule**, click **Set it up**. By default, TodoHub reads your sources every 2 hours on workdays.
+5. In **Settings → Sources**, untick the sources that you do not want. Click **Check all now** for a first read.
+
+After an update, macOS can ask whether `todohub-backend` can use the Linear key in your Keychain. Choose **Always Allow**.
+
+## A normal day
+
+- **Inbox:** each card shows the task, why it is a task, and a link to its source.
+  - **Approve** (**a**) makes the Linear issue.
+  - **Drop** (**d**) removes the card. Pick a reason, so the next read learns from it.
+  - **Snooze** (**s**) hides the card for a time.
+  - **Undo** (**⌘Z**) reverses the last actions.
+- **Today:** your list for the day.
+  - In the morning, Claude suggests a plan. Tick what you take on, then click **Start my day**.
+  - During the day, the list shows what is late and due. Claude writes a short note at midday.
+  - In the evening, the wrap-up shows what you did and suggests a next step for each open issue. **Wrap my day** moves the rest to the next workday.
+- **Client** and **Internal:** all your open Linear issues.
+- **?** shows every keyboard shortcut.
+
+TodoHub never sends a message for you. A drafted reply is copied, or saved as a Gmail draft, for you to send.
+
+## What it costs
+
+Each read is one Claude Code run on your Claude plan. By default, it uses the Sonnet model, with up to 60 steps. Captures, plans, notes and wrap-ups are runs too. **Insights** shows the cost of each run, and the average cost of a read over the last 7 days. To lower the cost, read less often: change it in **Settings → Schedule**.
+
+## When something fails
+
+**Settings → Sources** shows the last result of each source. A failed claude.ai source has **Open claude.ai ↗**, to connect the app again.
+
+If you cannot fix it, send these 4 things to the person who set you up, or open a [GitHub issue](https://github.com/tdody/todo-hub/issues):
+
+1. The exact error text, or a screenshot of where it shows.
+2. A screenshot of **Settings → Sources**.
+3. The lines after `--- claude.ai connectors ---` at the end of your newest `sweep-….log`, in `~/Library/Application Support/TodoHub/logs/`. These lines show only how the connectors loaded.
+4. Your version, from **Settings → Updates**.
+
+Do not send a whole log. It holds the prompt, with the titles of your Linear issues.
