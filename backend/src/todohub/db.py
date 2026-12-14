@@ -27,12 +27,12 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS candidates (
     id                 INTEGER PRIMARY KEY,
     run_id             INTEGER REFERENCES runs(id),
-    source             TEXT NOT NULL,         -- slack | gmail | grain
+    source             TEXT NOT NULL,         -- one of SOURCES
     source_id          TEXT NOT NULL,         -- message ts / email id / meeting id
     source_url         TEXT,
     title              TEXT NOT NULL,
     title_key          TEXT NOT NULL,         -- normalized title, for dedup
-    signal             TEXT NOT NULL,         -- ask | commitment | action_item | deadline
+    signal             TEXT NOT NULL,         -- one of tools.TASK_SIGNALS, or done | update (a Linear issue to close or update)
     why                TEXT,
     excerpt            TEXT,
     who                TEXT,                  -- who asked / who was in the meeting
@@ -108,7 +108,6 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
-SIGNALS = ("ask", "commitment", "action_item", "deadline", "manual", "waiting_on", "done", "update")
 SOURCES = ("slack", "gmail", "grain", "calendar", "linear", "github", "hubspot", "manual")
 SWEEP_TRIGGERS = ("schedule", "manual")
 CAPTURE_TRIGGERS = ("capture",)
