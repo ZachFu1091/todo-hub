@@ -279,6 +279,7 @@ uv run todohub uninstall-schedule
 ```bash
 cd app
 npm install
+npm test                         # optional: run the app's tests (Node 22.18+)
 npm run tauri dev
 ```
 

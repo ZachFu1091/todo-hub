@@ -1,5 +1,7 @@
 // A field like a select whose menu has a filter box: the client and project fields.
 import { h, svg } from "./dom";
+import { digitLeads, filterGroups } from "./picker-filter";
+import type { Groups } from "./picker-filter";
 
 /** A pinned row that does something instead of picking a value ("New project…"). */
 export type PickAction = { label: string; run: (typed: string, pick: (v: string) => void) => void };
@@ -16,7 +18,7 @@ export function picker(o: {
   name: string;                                   // "Client": the face's label, its data-pane ("client") and "Filter clients…"
   value: string | null;
   text: (v: string | null) => string;             // what a value shows, in the face and in the rows
-  groups: () => [string, string[]][];             // [head, values]; an empty group is left out
+  groups: () => Groups;                           // an empty group is left out
   pinned: (typed: string) => (string | null | PickAction)[];
   onPick: (v: string | null) => void;
   focusKey?: string;
@@ -24,7 +26,7 @@ export function picker(o: {
 }): HTMLButtonElement {
   const id = `pick${++ids}`, noun = o.name.toLowerCase();
   let cur = o.value, menu: HTMLElement | null = null, active = -1, up = false, fills = 0;
-  let groups: [string, string[]][] = [], leads = new Set<string>();
+  let groups: Groups = [], leads = new Set<string>();
   let rows: { el: HTMLElement; item: string | null | PickAction; pinned: boolean }[] = [];
   const isAction = (x: string | null | PickAction): x is PickAction => typeof x === "object" && x !== null;
 
@@ -65,9 +67,8 @@ export function picker(o: {
       h("div", { class: "pick-foot", "aria-hidden": "true" },
         h("span", {}, h("kbd", {}, "↑↓"), " move"), h("span", {}, h("kbd", {}, "↵"), " pick"), h("span", {}, h("kbd", {}, "esc"), " close")));
     face.scrollIntoView({ block: "nearest" });       // ⇧P can open a field below the fold (a narrow page)
-    // A digit that starts a name types into the filter; the other digits pick a row.
-    groups = o.groups().filter(([, values]) => values.length);       // they cannot change while the filter has the focus
-    leads = new Set(groups.flatMap(([, values]) => values.map((v) => o.text(v)[0])).filter((c) => /\d/.test(c)));
+    groups = o.groups();          // they cannot change while the filter has the focus
+    leads = digitLeads(groups, o.text);
     document.body.append(menu);
     closeOpen = closeThis;
     face.closest("label")?.addEventListener("mousedown", hold);
@@ -83,13 +84,7 @@ export function picker(o: {
     const typed = filter.value.trim(), q = typed.toLowerCase();
     rows = [];
     fills++;          // new option ids, so each new active row is read out
-    // In each group, names that start with the text come first, then words that do, then the rest.
-    const rank = (v: string) => { const t = o.text(v).toLowerCase(); return t.startsWith(q) ? 0 : t.includes(` ${q}`) ? 1 : t.includes(q) ? 2 : 3; };
-    const shown = groups
-      .map(([head, values]) => [head, q ? values.map((v) => [rank(v), v] as const).filter(([r]) => r < 3)
-        .sort((a, b) => a[0] - b[0]).map(([, v]) => v) : values] as const)
-      .filter(([, values]) => values.length);
-    list.replaceChildren(...shown.map(([head, values], n) => h("div", { role: "group", "aria-labelledby": `${id}-g${n}` },
+    list.replaceChildren(...filterGroups(groups, typed, o.text).map(([head, values], n) => h("div", { role: "group", "aria-labelledby": `${id}-g${n}` },
       h("div", { class: "pick-head", id: `${id}-g${n}` }, head), ...values.map((v) => row(v, q, false)))));
     const found = rows.length, none = `No ${noun} has “${typed}”.`;
     if (!found) list.append(h("div", { class: "pick-empty" }, none));
