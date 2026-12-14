@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from . import calendar_block, digest, gmail_draft, handled
 from . import capture as capture_mod
-from . import claude_code, claude_desktop, cursor, logos, mutes, pulls, schedule, stats, summary, tools
+from . import claude_code, claude_desktop, claude_setup, connectors, cursor, logos, mutes, pulls, schedule, stats, summary, tools
 from .categories import categorize
 from .config import (DEFAULT_CHAT_PROMPT, DEFAULT_CODE_PROMPT, DEFAULT_REVIEW_PROMPT, SCHEDULE_DAYS, SCHEDULE_EVERY,
                      SCHEDULE_FIRST, SCHEDULE_LAST, SOURCE_FIELDS, Settings, get_linear_key, load_settings,
@@ -107,6 +107,10 @@ class ReplyDraftIn(BaseModel):
 
 class TodayIn(BaseModel):
     issue_ids: list[str] = Field(max_length=TODAY_MAX)
+
+
+class ClaudeCodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=2000)
 
 
 class SourceStateIn(BaseModel):
@@ -294,7 +298,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                periscope_factory: Callable[[], Periscope] | None = None,
                front_fn: Callable[[str], None] | None = None,
                name_fn: Callable[[str, str], str] | None = None,
-               scheduler=schedule) -> FastAPI:
+               scheduler=schedule, claude_jobs: claude_setup.Jobs | None = None) -> FastAPI:
     settings = settings or load_settings()
     db = db or DB(settings.db_path)
     db.release()     # approvals interrupted by a crash go back to the Inbox
@@ -630,6 +634,67 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         except schedule.ScheduleError as exc:
             raise HTTPException(502, str(exc))
         return settings_body()
+
+    # ---- Claude Code: install, update, sign in, from the app (see claude_setup.py) ----
+    jobs = claude_jobs or claude_setup.Jobs()
+
+    def claude_body() -> dict:
+        return {**claude_setup.status(settings), "job": jobs.snapshot()}
+
+    @app.get("/api/claude", dependencies=auth)
+    def claude_status() -> dict:
+        return claude_body()
+
+    @app.post("/api/claude/install", dependencies=auth)
+    def claude_install() -> dict:
+        """Install Claude Code when it is missing, else update it."""
+        state = claude_setup.status(settings)["state"]
+        try:
+            jobs.start("install" if state == "missing" else "update", claude_setup.install_command(settings, state))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+        return claude_body()
+
+    @app.post("/api/claude/login", dependencies=auth)
+    def claude_login(switch: bool = False) -> dict:
+        """Sign in with ``claude auth login``, which opens the browser. ``switch`` signs out first."""
+        path = claude_setup.find(settings)
+        if not path:
+            raise HTTPException(409, "Install Claude Code first.")
+        if jobs.running():
+            raise HTTPException(409, "Wait for the step that runs now to finish, or cancel it.")
+        if switch:
+            subprocess.run([path, "auth", "logout"], env=_env(), capture_output=True, text=True,
+                           timeout=claude_setup.QUICK_SECONDS)
+        try:
+            jobs.start("sign-in", [path, "auth", "login", "--claudeai"])
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+        return claude_body()
+
+    @app.post("/api/claude/login/code", dependencies=auth)
+    def claude_login_code(body: ClaudeCodeIn) -> dict:
+        """The code that the browser shows after sign-in, typed into the waiting ``claude auth login``."""
+        try:
+            jobs.send(body.code)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+        return claude_body()
+
+    @app.delete("/api/claude/job", dependencies=auth)
+    def claude_cancel() -> dict:
+        jobs.cancel()
+        return claude_body()
+
+    @app.get("/api/claude/connectors", dependencies=auth)
+    def claude_connectors() -> list[dict]:
+        """The claude.ai connectors that Claude Code loads, as a sweep starts it. No model call."""
+        try:
+            found = connectors.discover(settings)
+        except connectors.DiscoveryError as exc:
+            raise HTTPException(502, str(exc))
+        return [{"name": c["name"], "status": c["status"], "tools": len(c["tools"]), "builtin": c["builtin"]}
+                for c in found]
 
     @app.put("/api/settings/daylight", dependencies=auth)
     def set_daylight(body: DaylightIn) -> dict:

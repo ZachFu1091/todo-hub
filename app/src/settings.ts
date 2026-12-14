@@ -6,6 +6,7 @@ import { api, ApiError, isOff } from "./api";
 import type { AppSettings, LinearSettings, Meta, Schedule, SettingsSource, Sides, Source, SourcePrompt, SourceState, Team } from "./api";
 import { daylightLocation, setDaylightLocation, sunTimes } from "./daylight";
 import { h, link, modal, pageHead, svg } from "./dom";
+import { claudeCard } from "./claude";
 import { agentTools } from "./start";
 import { lockIcon, membersText } from "./teams";
 import { applyTheme, currentTheme, setTheme, themeIcon } from "./theme";
@@ -96,6 +97,12 @@ async function save(key: string, ctx: SettingsCtx, call: () => Promise<AppSettin
   }
 }
 
+/** Open Settings at a section, such as "claude", the next time the page draws. */
+export function showSection(id: string) {
+  section = id;
+  requestAnimationFrame(() => document.getElementById(`set-${id}`)?.scrollIntoView({ block: "start" }));
+}
+
 export function settingsView(ctx: SettingsCtx): HTMLElement {
   if (!data && !loading && !loadError) void loadSettings().then(ctx.rerender);
   const head = pageHead("Settings", { sub: "Saved as you change them. Nothing here can send anything." });
@@ -107,6 +114,8 @@ export function settingsView(ctx: SettingsCtx): HTMLElement {
   const sections: [string, string, () => HTMLElement][] = [
     ["you", "You", () => youSection(ctx)],
     ["appearance", "Appearance", () => appearance(ctx)],
+    ["claude", "Claude Code", () => card("claude", "Claude Code",
+      "Every sweep runs Claude Code, signed in to the claude.ai account that has your connectors.", "", ...claudeCard(ctx.fail))],
     ["sources", "Sources", () => sources(data!, ctx)],
     ["linear", "Linear", () => linearSection(ctx)],
     ["schedule", "Schedule", () => scheduleSection(data!.schedule, ctx)],
@@ -131,7 +140,7 @@ export function settingsView(ctx: SettingsCtx): HTMLElement {
 function sectionIcon(id: string): Node {
   if (id === "appearance") return themeIcon("system");     // not the sun: that's Today
   return h("span", { class: "set-ico", "aria-hidden": "true" },
-    id === "you" ? "☺" : id === "sources" ? "⇄" : id === "linear" ? "▦" : id === "tools" ? "↗" : id === "start" ? "✎" : id === "updates" ? "↑" : "◷");
+    id === "you" ? "☺" : id === "claude" ? "✳" : id === "sources" ? "⇄" : id === "linear" ? "▦" : id === "tools" ? "↗" : id === "start" ? "✎" : id === "updates" ? "↑" : "◷");
 }
 
 function card(id: string, title: string, hint: string, right: Node | "", ...body: (Node | string)[]): HTMLElement {

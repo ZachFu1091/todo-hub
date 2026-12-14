@@ -8,7 +8,8 @@ import { inTauri, notifyOnce, notifySweep, onDesktopEvent, setTrayCount, startTa
 import { applyTheme, currentTheme, nextTheme, onDaylightPhase, setTheme, themeIcon, themeLabel, themeOptions } from "./theme";
 import { hideButton, setupSidebar, sidebarEdge, toggleSidebar } from "./sidebar";
 import { daylightLocation, setDaylightLocation, sunTimes } from "./daylight";
-import { currentSchedule, currentSides, linearChoices, loadSettings, settingsView } from "./settings";
+import { currentSchedule, currentSides, linearChoices, loadSettings, settingsView, showSection } from "./settings";
+import { claudeBanner, loadClaude } from "./claude";
 import type { SettingsCtx } from "./settings";
 import { lockIcon, membersText } from "./teams";
 import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, groupMark, taskAvatar } from "./avatars";
@@ -4327,6 +4328,7 @@ function render() {
     main.replaceChildren(
       head,
       state.error ? h("div", { class: "banner error" }, state.error) : "",
+      state.tab !== "settings" ? claudeBanner(() => { showSection("claude"); goTab("settings"); }) : "",
       state.tab === "inbox" && state.run.status !== "running" && problems.length
         ? h("div", { class: "banner warn" },
             ...problems.map((p) => h("div", {}, `${SOURCE_NAME[p.source]}: ${p.detail ?? "problem during the last sweep"}`)))
@@ -4671,6 +4673,8 @@ async function start() {
   onDaylightPhase(() => renderHeader());
   // The sweep's schedule (for "next 12pm"), and Settings → Linear for the Inbox cards.
   const settingsRead = loadSettings().then(() => { if (editing()) renderHeader(); else render(); });
+  // Claude Code installed, new enough and signed in? If not, a banner on every page leads to Settings → Claude Code.
+  void loadClaude(() => { if (editing()) renderHeader(); else render(); });
   api.daylight().then(({ location }) => {
     setDaylightLocation(location);
     if (currentTheme() === "daylight") { applyTheme(); renderHeader(); }
@@ -4685,7 +4689,10 @@ async function start() {
   setInterval(() => void refresh(state.tab !== "inbox").then(pollWhileRunning), 60_000);
   setInterval(briefReminders, 60_000);
   briefReminders();
-  window.addEventListener("focus", () => void refresh(state.tab !== "inbox", "reload").then(pollWhileRunning));
+  window.addEventListener("focus", () => {
+    void refresh(state.tab !== "inbox", "reload").then(pollWhileRunning);
+    void loadClaude();            // signed in or installed in another app meanwhile
+  });
 }
 
 void start();
