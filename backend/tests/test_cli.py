@@ -88,3 +88,16 @@ def test_check_warns_about_each_status_setting_linear_lacks(tmp_home, monkeypatc
         "! 'Pending' (linear.done_state) isn't a completed status, so Mark done, ticks and closes use the team's "
         "first completed status.",
     ]
+
+
+def test_set_linear_key_works_before_a_team_is_picked(tmp_home, monkeypatch, capsys):
+    # Settings → Linear lists the teams only once a key is saved, so the key must save without a team.
+    from conftest import FakeLinear
+    tmp_home.mkdir(parents=True, exist_ok=True)
+    (tmp_home / "config.toml").write_text('[linear]\nteam_key = ""\n')
+    saved = []
+    monkeypatch.setattr(cli.getpass, "getpass", lambda _: "lin_api_x")
+    monkeypatch.setattr(cli, "Linear", lambda key: FakeLinear())
+    monkeypatch.setattr(cli, "set_linear_key", saved.append)
+    assert cli.cmd_set_linear_key(None) == 0
+    assert saved == ["lin_api_x"] and "pick your team in Settings → Linear" in capsys.readouterr().out

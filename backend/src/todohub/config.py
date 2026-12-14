@@ -256,6 +256,11 @@ class Settings:
             github_reviews=self.github_reviews and source == "github",
         )
 
+    def without(self, *sources: str) -> "Settings":
+        """A copy with these claude.ai sources turned off, for a sweep that can't read them."""
+        from dataclasses import replace
+        return replace(self, **{f"{s}_tools": [] for s in sources})
+
     @property
     def periscope_on(self) -> bool:
         return bool(self.periscope_url) and self.dev_tools
@@ -482,7 +487,7 @@ def get_linear_key() -> str:
 
     key = keyring.get_password(KEYRING_SERVICE, KEYRING_LINEAR)
     if not key:
-        raise RuntimeError("No Linear API key. Run `todohub set-linear-key` first.")
+        raise RuntimeError("No Linear API key. Run `/Applications/TodoHub.app/Contents/MacOS/todohub-backend cli set-linear-key` (or `todohub set-linear-key` from source) first.")
     return key
 
 

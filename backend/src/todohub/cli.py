@@ -64,13 +64,21 @@ def cmd_set_linear_key(_: argparse.Namespace) -> int:
     settings = load_settings()
     client = Linear(key)
     try:
-        meta = client.team_meta(settings.team_key, settings.client_label_group)
+        if not settings.team_key:
+            # No team yet: Settings → Linear lists the teams only once a key is saved, so check the key alone.
+            teams = client.teams()
+        else:
+            meta = client.team_meta(settings.team_key, settings.client_label_group)
     except LinearError as exc:
         print(f"Key not saved: {exc}")
         return 1
     finally:
         client.close()
     set_linear_key(key)
+    if not settings.team_key:
+        print("Saved. Now pick your team in Settings → Linear. Your teams: "
+              + (", ".join(f"{t['key']} ({t['name']})" for t in teams) or "none"))
+        return 0
     print(f"Saved. Team {settings.team_key}: {len(meta.states)} statuses, {len(meta.client_labels)} client labels.")
     return 0
 

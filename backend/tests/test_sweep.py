@@ -48,6 +48,7 @@ FAKE_CLAUDE = textwrap.dedent("""\
 """)
 
 ADA = sweep.User("Ada Lovelace")
+MISSING = sweep.missing_connectors     # the real check; the settings fixture stubs it out
 
 
 @pytest.fixture
@@ -57,6 +58,7 @@ def settings(tmp_path, monkeypatch):
     fake.write_text(FAKE_CLAUDE.format(python=sys.executable, src=src))
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setattr(sweep, "Linear", lambda key: FakeLinear())
+    monkeypatch.setattr(sweep, "missing_connectors", lambda s: {})      # tested on its own below
     s = load_settings()
     s.claude_path = str(fake)
     s.gh_path = "/nonexistent/gh"          # GitHub is tested on its own below
@@ -122,6 +124,9 @@ def test_bad_output(settings, tmp_path):
     settings.claude_path = str(bad)
     run = sweep.run_sweep(settings)
     assert run["status"] == "error" and "Error: auth" in run["error"]
+    # each source says why, not "Not reported by the sweep."
+    details = {s["source"]: s["detail"] for s in run["sources"] if not s["ok"]}
+    assert details["slack"].startswith("Claude Code didn't run:") and "Error: auth" in details["gmail"]
 
 
 def test_gmail_section_when_configured(settings):
@@ -827,3 +832,34 @@ def test_milestone_field_lists_open_milestones_of_the_listed_projects(settings):
     assert "  [milestone: Beta]" in sweep.issue_lines([{"identifier": "ENG-1", "title": "x", "milestone": "Beta"}])
     capture = sweep.build_capture_prompt(settings, ADA, "a note", ["Globex"], [], projects=["Globex"], milestones=milestones)
     assert "\n     - Globex: Beta (next, target 2026-12-15); Launch" in capture      # indented under its list item
+
+
+def test_a_connector_claude_code_does_not_load_fails_with_what_to_do(settings, monkeypatch):
+    loaded = [*settings.slack_tools, *settings.grain_tools, *settings.hubspot_tools]     # no Gmail, no Calendar
+    monkeypatch.setattr(sweep.connectors, "init_event", lambda s, cmd=(), **kw: {"tools": loaded})
+    missing = MISSING(settings)
+    assert set(missing) == {"gmail", "calendar"} and "/logout" in missing["calendar"]
+    monkeypatch.setattr(sweep, "missing_connectors", MISSING)
+    run = sweep.run_sweep(settings)
+    by = {s["source"]: s for s in run["sources"]}
+    assert not by["gmail"]["ok"] and "Google Calendar connector" in by["calendar"]["detail"]
+    assert by["slack"]["ok"]
+    prompt = (argv := json.loads((settings.home / "argv.json").read_text()))[argv.index("-p") + 1]
+    assert "### Gmail" not in prompt and "### Slack" in prompt
+
+
+def test_a_failed_connector_check_lets_the_sweep_run(settings, monkeypatch):
+    def fail(s, cmd=(), **kw):
+        raise sweep.connectors.DiscoveryError("boom")
+    monkeypatch.setattr(sweep.connectors, "init_event", fail)
+    assert MISSING(settings) == {}
+
+
+def test_an_old_claude_code_says_to_update(settings, tmp_path):
+    old = tmp_path / "old"
+    old.write_text("#!/bin/sh\necho \"error: unknown option '--restricted'\" >&2; exit 1\n")
+    old.chmod(0o755)
+    settings.claude_path = str(old)
+    run = sweep.run_sweep(settings)
+    assert "claude update" in run["error"]
+    assert all("claude update" in s["detail"] for s in run["sources"] if s["source"] == "slack")
