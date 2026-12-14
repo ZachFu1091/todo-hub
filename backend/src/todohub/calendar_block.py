@@ -55,7 +55,7 @@ def block_time(settings: Settings, title: str, url: str, start: datetime, minute
         start = start.replace(tzinfo=stats.local_tz())
     cmd = one_off_command(settings, block_prompt(title, url, start, minutes), [settings.calendar_create_tool], 3)
     try:
-        result = run_claude_code(settings, cmd, 180)
+        result = run_claude_code(settings, cmd, 180, "block")
     except ClaudeCodeError as exc:
         raise BlockError(str(exc)) from None
     if result.get("permission_denials"):

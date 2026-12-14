@@ -333,6 +333,8 @@ export interface Run {
   scope?: Source | null;
   /** Each enabled source's latest report across sweeps, and when it last worked. */
   source_overview?: SourceOverview[];
+  /** This week's cost against the weekly cap. Only on the latest sweep. */
+  week_cost?: WeekCost;
 }
 
 /** A source the sweep skipped on purpose reports ok, with a note that starts "Off:" (GitHub without gh). */
@@ -384,6 +386,13 @@ export interface Schedule {
   supported: boolean;
 }
 
+/** What every run cost this week (from Monday, local time) against the weekly cap (Settings → Schedule). */
+export interface WeekCost {
+  week_usd: number;
+  weekly_cap: number | null;      // null = no cap
+  paused: string | null;          // why sweeps don't run, once the cost reaches the cap
+}
+
 /** Settings → You → Your work. Internal (the issues with no client label) is always on. */
 export interface Sides {
   client_side: boolean;           // the Client tab, the client balance and meeting prep; off, every issue is Internal
@@ -396,6 +405,7 @@ export interface AppSettings {
   every_source: SourcePrompt;     // rules Claude reads after the prompts of all sources; empty by default
   team_rule: SourcePrompt;        // Settings → Linear → Team rule: when a card goes to a team other than yours
   schedule: Schedule;
+  cost: WeekCost;
   daylight: { place: string; latitude: number | null; longitude: number | null };
   about_me: string;               // Settings → You → About you, else sweep.about_me in config.toml
   slack_groups: string[];         // Settings → You → Slack groups: "@data-team", the groups that include you
@@ -778,6 +788,7 @@ export const api = {
   setSource: (key: string, state: SourceState) =>
     call<AppSettings>("PUT", `/api/settings/sources/${encodeURIComponent(key)}`, { state }),
   setSchedule: (s: Pick<Schedule, "every" | "start" | "end" | "days">) => call<AppSettings>("PUT", "/api/settings/schedule", s),
+  setWeeklyCap: (weekly_cap: number | null) => call<AppSettings>("PUT", "/api/settings/weekly-cap", { weekly_cap }),
   installSchedule: () => call<AppSettings>("POST", "/api/settings/schedule/install"),
   setDaylightPlace: (d: AppSettings["daylight"]) => call<AppSettings>("PUT", "/api/settings/daylight", d),
   setAboutMe: (about_me: string) => call<AppSettings>("PUT", "/api/settings/about-me", { about_me }),

@@ -1,7 +1,7 @@
 // Insights tab. Overview: stat tiles over the charts (client vs dev, issues, pull requests, slipped
 // due dates, approval rate, sweep history). Weekly digest: one week written out (backend digest.py).
 import { api, ApiError } from "./api";
-import type { ApprovalStats, BalanceStats, Digest, IssueWeeks, PullWeeks, Run, Slips } from "./api";
+import type { ApprovalStats, BalanceStats, Digest, IssueWeeks, PullWeeks, Run, Slips, WeekCost } from "./api";
 import { h, link, loadPref, modal, pageHead, savePref, svg } from "./dom";
 import { currentSides } from "./settings";
 
@@ -22,7 +22,7 @@ const SOURCES: Record<string, string> = {
   hubspot: "HubSpot", all: "All sources",
 };
 
-let cache: { at: number; balance?: BalanceStats; approval?: ApprovalStats; runs?: Run[]; slips?: Slips | null; pulls?: PullWeeks | null;
+let cache: { at: number; balance?: BalanceStats; approval?: ApprovalStats; runs?: Run[]; weekCost?: WeekCost; slips?: Slips | null; pulls?: PullWeeks | null;
   issues?: IssueWeeks | null; error?: string } = { at: 0 };
 
 function weekLabel(iso: string): string {
@@ -186,7 +186,8 @@ function runsTable(runs: Run[]): Node {
   );
 }
 
-const TRIGGER_NAME: Record<string, string> = { schedule: "Scheduled", manual: "Run now", capture: "Capture", plan: "Re-plan", wrapup: "Wrap-up" };
+const TRIGGER_NAME: Record<string, string> = { schedule: "Scheduled", manual: "Run now", capture: "Capture", plan: "Re-plan",
+  wrapup: "Wrap-up", note: "Midday note", draft: "Gmail draft", block: "Block time", name: "Session name" };
 
 /** Average cost of a sweep (not captures, re-plans or wrap-up redos) over the last 7 days against the 7 before. */
 function sweepCostTrend(runs: Run[], ageDays: (r: Run) => number): string {
@@ -320,11 +321,12 @@ function issuesPanel(p: IssueWeeks | null, b: BalanceStats): HTMLElement {
 // ---- view ---------------------------------------------------------------------------------------
 async function load(rerender: () => void) {
   try {
-    const [balance, approval, runs, slips, pulls, issues] = await Promise.all([api.balance(8), api.approval(8), api.runs(150),
+    const [balance, approval, runs, latest, slips, pulls, issues] = await Promise.all([api.balance(8), api.approval(8), api.runs(150),
+      api.latestRun(),
       // slips, pulls and issues are optional: Insights works without them
       api.slips().catch(() => null), currentSides().dev_tools ? api.pullWeeks().catch(() => null) : null,
       api.issueWeeks(8).catch(() => null)]);
-    cache = { at: Date.now(), balance, approval, runs, slips, pulls, issues };
+    cache = { at: Date.now(), balance, approval, runs, weekCost: latest.week_cost, slips, pulls, issues };
   } catch (e) {
     cache = { ...cache, at: Date.now(), error: e instanceof ApiError ? e.message : String(e) };
   }
@@ -345,17 +347,12 @@ function overview(rerender: () => void): HTMLElement {
   const client8 = b.weeks.reduce((n, w) => n + w.client, 0);
   const a = cache.approval;
   const allNow = a.weeks.at(-1)?.sources.all;
-  const ageDays = (r: Run) => (Date.now() - Date.parse(r.started_at!)) / 864e5;
-  const lastWeek = cache.runs.filter((r) => ageDays(r) < 7);
-  const cost = lastWeek.reduce((n, r) => n + (r.cost_usd ?? 0), 0);
 
   const lastWeekDone = b.weeks.at(-2);
   const doneNow = thisWeek.client + thisWeek.dev;
   const slipped = cache.slips && !cache.slips.error ? Object.values(cache.slips.slips) : null;
   const repeat = slipped?.filter((x) => x.count >= 2).length ?? null;
-  const sweepsNow = lastWeek.filter((r) => r.trigger === "schedule" || r.trigger === "manual");
-  const capturesNow = lastWeek.filter((r) => r.trigger === "capture").length;
-  const extraNow = lastWeek.length - sweepsNow.length - capturesNow;     // re-plans and wrap-up redos
+  const w = cache.weekCost;
 
   return h("div", { class: "insights" },
     cache.error ? h("div", { class: "banner error" }, cache.error) : "",
@@ -369,11 +366,11 @@ function overview(rerender: () => void): HTMLElement {
         cache.slips && !cache.slips.error ? `of ${cache.slips.checked} open with a due date` : "history unavailable",
         "Open issues whose due date was moved later at least twice. Setting a first date, clearing it, or moving it earlier doesn't count.",
         "panel-slips", repeat ? "warn" : ""),
-      tile("Sweep cost, 7 days", `$${cost.toFixed(2)}`,
-        `${sweepsNow.length} sweep${sweepsNow.length === 1 ? "" : "s"}, ${capturesNow} capture${capturesNow === 1 ? "" : "s"}`
-          + (extraNow ? `, ${extraNow} other` : ""),
-        "What the sweeps, captures, re-plans and wrap-up redos of the last 7 days cost, at list price. Click for the sweep history.",
-        () => void showSweepHistory()),
+      tile("Cost this week", w ? `$${w.week_usd.toFixed(2)}` : "–",
+        !w ? "" : w.weekly_cap ? `of your $${w.weekly_cap} weekly cap${w.paused ? ": sweeps paused" : ""}` : "No weekly cap",
+        "What every TodoHub run cost since Monday: sweeps, captures, plans, notes, wrap-ups, Gmail drafts, Block time and "
+          + "session names. Claude Code's figure, at list price. Set a weekly cap in Settings → Schedule. Click for the sweep history.",
+        () => void showSweepHistory(), w?.paused ? "warn" : ""),
     ),
     currentSides().client_side ? h("section", { class: "panel", id: "panel-balance" },
       h("h2", {}, "Client vs internal"),

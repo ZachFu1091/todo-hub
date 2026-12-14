@@ -50,7 +50,7 @@ def save_reply_draft(settings: Settings, message_id: str, body: str) -> str:
     allowed = [settings.gmail_draft_tool.rsplit("__", 1)[0] + "__get_message", settings.gmail_draft_tool]
     cmd = one_off_command(settings, draft_prompt(message_id, text), allowed, 4)
     try:
-        result = run_claude_code(settings, cmd, 180)
+        result = run_claude_code(settings, cmd, 180, "draft")
     except ClaudeCodeError as exc:
         raise DraftError(str(exc)) from None
     if result.get("permission_denials"):

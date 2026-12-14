@@ -76,7 +76,7 @@ def claude_name(settings: Settings, ident: str, title: str) -> str:
     cmd = [settings.claude_path, "-p", prompt, *hardening_flags(settings), "--strict-mcp-config",
            "--output-format", "json", "--model", "haiku", "--max-turns", "1", "--tools", ""]
     try:
-        answer = str(run_claude_code(settings, cmd, NAME_SECONDS).get("result", ""))
+        answer = str(run_claude_code(settings, cmd, NAME_SECONDS, "name").get("result", ""))
     except ClaudeCodeError as exc:
         log.warning("Haiku did not name %s: %s", ident, exc)
         return ident
