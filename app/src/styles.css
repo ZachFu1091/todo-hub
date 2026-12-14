@@ -271,7 +271,7 @@ select, input[type="date"] {
   background: var(--surface);
   font-size: 13px;
 }
-select.client, select.project, select.milestone { max-width: 165px; }
+select.team, select.milestone { max-width: 165px; }
 
 .banner { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 12px; font-size: 13px; }
 .banner.error { background: var(--bad-bg); color: var(--bad); }
@@ -1488,14 +1488,50 @@ button.ref:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bor
 :is(.card, .sub-row):hover .qdate-text, .card.focused .qdate-text,
 .qdate:focus-within .qdate-text, .tl-pane .qdate-text { opacity: 0; }
 
-.pill-menu.quiet-empty:not([open]) > summary, select.quiet-empty { opacity: 0; transition: opacity .12s; }
+.pill-menu.quiet-empty:not([open]) > summary, :is(select, .pick-face).quiet-empty { opacity: 0; transition: opacity .12s; }
 .card:hover .pill-menu.quiet-empty > summary, .card.focused .pill-menu.quiet-empty > summary,
 .pill-menu.quiet-empty:focus-within > summary, :is(.tl-pane, .td-st) .pill-menu.quiet-empty > summary,
-:is(.card:hover, .card.focused, .tl-pane, .td-st) select.quiet-empty, select.quiet-empty:focus { opacity: 1; }
+:is(.card:hover, .card.focused, .tl-pane, .td-st) :is(select, .pick-face).quiet-empty, :is(select, .pick-face).quiet-empty:focus,
+.pick-face.quiet-empty[aria-expanded="true"] { opacity: 1; }
 .field-label { display: inline-flex; align-items: center; gap: 5px; }
 .field-label > span { font-size: 12px; color: var(--muted); }
 /* On an Inbox card the empty fields take no room at rest (a table row keeps its columns). */
-.card:not(:hover):not(.focused):not(:focus-within) .card-actions :is(select.quiet-empty, .pill-menu.quiet-empty, .qdate.is-empty) { display: none; }
+.card:not(:hover):not(.focused):not(:focus-within) .card-actions :is(select.quiet-empty, .pick-face.quiet-empty, .pill-menu.quiet-empty, .qdate.is-empty) { display: none; }
+
+/* ---- Client and project pickers (picker.ts): a face like the selects, and a menu with a filter box ---- */
+.pick-face {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 165px; min-width: 0;
+  padding: 2px 6px 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  font-size: 13px; line-height: 15px; color: var(--ink); text-align: left; cursor: default;     /* 21px, as WebKit's select */
+}
+.pick-face .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pick-face.quiet-empty .v { color: var(--muted); }
+.pick-chev { flex: none; margin-left: auto; color: var(--muted); }
+.pick-face[aria-expanded="true"] { border-color: var(--accent); }
+.pick-menu {
+  position: fixed; z-index: 30; width: 300px; display: flex; flex-direction: column;     /* above the calendar popover */
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.pick-filter {
+  margin: 4px 4px 0; padding: 6px 8px; font-size: 13px; color: var(--ink);
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+}
+.pick-filter:focus, .pick-filter:focus-visible { outline: none; border-color: var(--accent); }
+.pick-filter::placeholder { color: var(--muted); }
+.pick-list { position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.pick-head { padding: 8px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pick-list > [role="group"]:first-child .pick-head { padding-top: 2px; }
+.pick-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; color: var(--ink); cursor: default; }
+.pick-row .v { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-row.active { background: var(--surface-2); }
+.pick-row[aria-selected="true"] .v { font-weight: 600; }
+.pick-row .check { flex: none; color: var(--accent); }
+.pick-row kbd { flex: none; }
+.pick-row mark { background: color-mix(in srgb, var(--accent) 12%, transparent); color: inherit; font-weight: 600; border-radius: 2px; }
+.pick-pinned { border-top: 1px solid var(--border); padding: 4px; }
+.pick-empty { padding: 6px 10px; font-size: 13px; color: var(--muted); }
+.pick-foot { border-top: 1px solid var(--border); padding: 6px 10px; display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
 
 /* ---- Insights: details folded under a panel; the sweep history in a wide dialog ---------------- */
 details.more { margin-top: 10px; }

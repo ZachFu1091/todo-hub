@@ -457,7 +457,7 @@ function place() {
 // A click outside the popover closes it, removed in place so the click still lands on its target.
 document.addEventListener("pointerdown", (e) => {
   const t = e.target as Element;
-  if (!st.pop || t.closest?.(".cm-pop, .cm-chip, .cm-li, .cm-more, .toasts, .overlay")) return;
+  if (!st.pop || t.closest?.(".cm-pop, .cm-chip, .cm-li, .cm-more, .toasts, .overlay, .pick-menu")) return;
   st.pop = null;
   document.querySelector(".cm-pop")?.remove();
 }, true);

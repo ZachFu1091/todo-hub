@@ -484,9 +484,9 @@ async function postComment(i: IssuePreview) {
   }
 }
 
-/** e, ⇧E, ⇧S, ⇧C and p in Today, Client and Dev: rename, edit the description, add a sub-issue,
- *  comment, start in periscope. */
-const PANE_KEYS: Record<string, string> = { e: "title", E: "description", S: "sub", C: "comment", p: "periscope" };
+/** e, ⇧E, ⇧S, ⇧C, ⇧L, ⇧P and p in Today, Client and Dev: rename, edit the description, add a sub-issue,
+ *  comment, pick the client, pick the project, start in periscope. */
+const PANE_KEYS: Record<string, string> = { e: "title", E: "description", S: "sub", C: "comment", L: "client", P: "project", p: "periscope" };
 
 export function paneKey(key: string): boolean {
   const target = PANE_KEYS[key];
