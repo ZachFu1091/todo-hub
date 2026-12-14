@@ -506,6 +506,7 @@ td.run-error { color: var(--bad); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h3 { margin: 0; font-size: 15px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.shortcuts { overflow: auto; min-height: 0; }     /* the list scrolls; the doc links stay in view */
 pre.log { margin: 0; overflow: auto; max-height: 65vh; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2); padding: 10px; border-radius: 6px; white-space: pre-wrap; }
 .summary-text { width: 100%; font: inherit; font-size: 13px; line-height: 1.5; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); resize: vertical; }
 
