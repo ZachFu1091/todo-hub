@@ -13,7 +13,7 @@ from typing import Any, Iterator
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id            INTEGER PRIMARY KEY,
-    trigger       TEXT NOT NULL,              -- schedule | manual (sweeps) | capture | plan | wrapup | note
+    trigger       TEXT NOT NULL,              -- schedule | manual (sweeps) | capture | plan | wrapup | note | draft | block | name
     started_at    TEXT NOT NULL,
     finished_at   TEXT,
     status        TEXT NOT NULL,              -- running | ok | error
@@ -236,6 +236,11 @@ class DB:
                 "UPDATE runs SET finished_at = ?, status = ?, cost_usd = ?, num_turns = ?, error = ? WHERE id = ?",
                 (now_iso(), status, cost_usd, num_turns, error, run_id),
             )
+
+    def cost_since(self, since_iso: str) -> float:
+        """What every run started at or after ``since_iso`` cost, in US$."""
+        with self.connect() as c:
+            return c.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE started_at >= ?", (since_iso,)).fetchone()[0]
 
     def get_run(self, run_id: int, with_sources: bool = False) -> dict | None:
         with self.connect() as c:

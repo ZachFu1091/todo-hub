@@ -20,6 +20,7 @@ export interface SettingsCtx {
   toast: (message: string) => void;
   meta: () => Meta | null;
   metaChanged: () => Promise<void>;  // the sides, the teams or the repos changed: reread the meta, the issues and the caches
+  weeklyCapChanged: () => void;      // the sidebar's "Sweeps paused" and the Insights cost tile read it again
   fail: (e: unknown) => void;
   when: (iso: string | null) => string;   // "10:02", "Fri 9:14"
 }
@@ -410,8 +411,8 @@ function sources(d: AppSettings, ctx: SettingsCtx): HTMLElement {
           "data-focus": `prompt-${s.key}`, onclick: () => openPrompt(s.key, s.name, s.prompt!, ctx) }, "Prompt") : "",
         s.status?.ok === false && s.via.includes("claude.ai")
           ? link("Open claude.ai ↗", CONNECTORS_URL, "link-btn") : "",
-        h("button", { type: "button", class: "link-btn", disabled: !on || running,
-          title: on ? `Check ${s.name} now` : "Paused", onclick: () => ctx.runNow(s.key) }, "Check now")),
+        h("button", { type: "button", class: "link-btn", disabled: !on || running || !!d.cost.paused,
+          title: d.cost.paused ?? (on ? `Check ${s.name} now` : "Paused"), onclick: () => ctx.runNow(s.key) }, "Check now")),
       h("input", { type: "checkbox", class: "set-check", checked: on, disabled: busy === key,
         "aria-label": `${on ? "Pause" : "Resume"} ${s.name}`, title: on ? "Untick to pause" : "Tick to resume",
         onchange: () => setState(s, on ? "paused" : "on", ctx) }));
@@ -427,7 +428,8 @@ function sources(d: AppSettings, ctx: SettingsCtx): HTMLElement {
       h("button", { type: "button", class: "link-btn", "aria-haspopup": "dialog", "data-focus": "prompt-every",
         onclick: () => openPrompt("every", "Every source", d.every_source, ctx) }, d.every_source.text ? "Edit rules" : "Add rules")) : "",
     h("div", { class: "set-btns" },
-      h("button", { type: "button", class: "ghost small-btn", disabled: running || !listed.some((s) => s.state === "on"),
+      h("button", { type: "button", class: "ghost small-btn", title: d.cost.paused ?? "",
+        disabled: running || !!d.cost.paused || !listed.some((s) => s.state === "on"),
         onclick: () => ctx.runNow() }, running ? "Sweeping…" : "Check all now"),
       link("Manage connectors in claude.ai ↗", CONNECTORS_URL, "ghost-btn small-btn")));
 }
@@ -608,6 +610,7 @@ function openPrompt(key: string, name: string, p: SourcePrompt, ctx: SettingsCtx
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 function scheduleSection(s: Schedule, ctx: SettingsCtx): HTMLElement {
+  const cost = data!.cost;
   const change = (patch: Partial<Schedule>) => {
     const next = { every: s.every, start: s.start, end: s.end, days: s.days, ...patch };
     if (next.end < next.start) next.end = next.start;
@@ -627,7 +630,17 @@ function scheduleSection(s: Schedule, ctx: SettingsCtx): HTMLElement {
       select("Last sweep", s.end, hours.filter(([x]) => x >= s.start), (v) => change({ end: Number(v) }))),
     h("div", { class: "set-f" }, h("label", {}, "On"),
       select("Days", s.days, [["weekdays", "Weekdays"], ["every day", "Every day"]], (v) => change({ days: v as Schedule["days"] }))),
-    h("div", { class: "set-sub" }, `${s.hours.length * (s.days === "weekdays" ? 5 : 7)} runs a week.`));
+    h("div", { class: "set-f" }, h("label", {}, "Cap"),
+      setSelect("weekly-cap", "Weekly cap", cost.weekly_cap ?? 0,      // a cap set another way joins the choices
+        [[0, "No weekly cap"], ...[...new Set([10, 20, 30, 50, 75, 100, cost.weekly_cap ?? 0])].filter(Boolean)
+          .sort((a, b) => a - b).map((v): [number, string] => [v, `$${v} a week`])],
+        (v) => void save("weekly-cap", ctx, () => api.setWeeklyCap(Number(v) || null),
+          Number(v) ? `Weekly cap: $${v}. Sweeps pause when this week's runs cost that much.` : "No weekly cap.")
+          .then(ctx.weeklyCapChanged))),
+    h("div", { class: "set-sub" }, `${s.hours.length * (s.days === "weekdays" ? 5 : 7)} runs a week.`),
+    h("div", { class: "set-sub", title: "Every TodoHub run since Monday: sweeps, captures, plans, notes, wrap-ups, "
+      + "Gmail drafts, Block time and session names. Claude Code's figure, at list price." },
+      `This week: $${cost.week_usd.toFixed(2)}${cost.weekly_cap ? ` of $${cost.weekly_cap}` : ""}.`));
 
   const cols = Array.from({ length: s.end - s.start + 1 }, (_, n) => s.start + n);
   const grid = h("div", { class: "set-week", style: `grid-template-columns: 30px repeat(${cols.length}, minmax(0, 1fr))` },
@@ -654,6 +667,7 @@ function scheduleSection(s: Schedule, ctx: SettingsCtx): HTMLElement {
     : "";
   return card("schedule", "Schedule", "When the sweep runs on its own. If the Mac is asleep, the run happens when it wakes.", "",
     install,
+    cost.paused ? h("div", { class: "banner warn" }, `${cost.paused} To sweep before then, raise the cap.`) : "",
     h("div", { class: "set-sched" }, controls,
       h("div", {}, grid,
         h("div", { class: "set-legend" },

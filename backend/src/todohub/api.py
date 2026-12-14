@@ -44,7 +44,7 @@ from .sources import SourceError
 from .start import (StartError, claude_name, default_repo, fill_prompt, fill_review_prompt, latest_session,
                     remember_repo, session_comment)
 from .sweep import (SOURCE_PROMPTS, TEAM_RULE, User, _env, next_working_day, rules_values, source_prompt, sweep_starts,
-                    team_rule_values)
+                    team_rule_values, week_cost)
 from .tools import ToolError
 from .wrapup import previous_working_day
 
@@ -148,6 +148,10 @@ class SlackGroupsIn(BaseModel):
 
 class MeetingPrepIn(BaseModel):
     meeting_prep: bool
+
+
+class WeeklyCapIn(BaseModel):
+    weekly_cap: float | None = Field(default=None, gt=0, le=100_000)     # US$; None = no cap
 
 
 class SidesIn(BaseModel):
@@ -580,6 +584,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                           "after": "", "custom": bool(settings.team_rule),
                           "default_changed": default_changed("team_rule", TEAM_RULE, bool(settings.team_rule))},
             "schedule": schedule.describe(settings, scheduler.installed()) | {"supported": scheduler.supported()},
+            "cost": week_cost(settings, db),
             "daylight": {"place": settings.daylight_place, "latitude": settings.daylight_latitude,
                          "longitude": settings.daylight_longitude},
             "about_me": settings.about_me,
@@ -621,6 +626,11 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                 scheduler.install(settings)
             except schedule.ScheduleError as exc:
                 raise HTTPException(502, f"Saved, but the Mac schedule wasn't updated: {exc}")
+        return settings_body()
+
+    @app.put("/api/settings/weekly-cap", dependencies=auth)
+    def set_weekly_cap(body: WeeklyCapIn) -> dict:
+        save_override(weekly_cap=body.weekly_cap)
         return settings_body()
 
     @app.post("/api/settings/schedule/install", dependencies=auth)
@@ -1836,6 +1846,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             # A one-source sweep ("Check now") reports only its source; the overview keeps the rest.
             run["scope"] = (db.get_meta("run_scopes", {}) or {}).get(str(run["id"]))
             run["source_overview"] = db.source_overview(settings.enabled_sources())
+        if kind != "capture":
+            run["week_cost"] = week_cost(settings, db)
         return run
 
     def clear_stale() -> None:
@@ -1853,6 +1865,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         run = db.latest_run()
         if run and run["status"] == "running":
             raise HTTPException(409, "A sweep is already running")
+        if paused := week_cost(settings, db)["paused"]:
+            raise HTTPException(409, f"{paused} To sweep now, raise the cap in Settings → Schedule.")
         launch(["--trigger", "manual", *(["--source", source] if source else [])])
         return {"started": True, "source": source}
 

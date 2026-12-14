@@ -338,7 +338,7 @@ def test_capture_link_starts_claude(env):
     # a running capture doesn't block sweeps, and vice versa
     assert client.post("/api/sweep").status_code == 202
     assert client.get("/api/runs/latest?kind=capture").json()["trigger"] == "capture"
-    assert client.get("/api/runs/latest").json() == {}
+    assert client.get("/api/runs/latest").json() == {"week_cost": {"week_usd": 0, "weekly_cap": None, "paused": None}}
 
 
 def test_drop_reason_and_stats(env):

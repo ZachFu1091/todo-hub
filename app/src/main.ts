@@ -135,7 +135,7 @@ function nextSweep(): string {
 function nextSweepAt(): Date | null {
   const now = new Date();
   const sched = currentSchedule();
-  if (sched && !sched.installed) return null;
+  if ((sched && !sched.installed) || state.run.week_cost?.paused) return null;     // no schedule, or the weekly cap
   for (let add = 0; add < 8; add++) {
     const d = new Date(now);
     d.setDate(now.getDate() + add);
@@ -4014,6 +4014,7 @@ function updateLine(): HTMLElement | "" {
 function sweepStatus(): HTMLElement {
   const r = state.run;
   const running = r.status === "running";
+  const paused = r.week_cost?.paused;     // the weekly cap is reached
   const overview: SourceOverview[] = r.source_overview?.length ? r.source_overview
     : (r.sources ?? []).map((s) => ({ source: s.source, ok: s.ok, detail: s.detail, at: r.started_at ?? null,
         last_ok_at: s.ok ? r.started_at ?? null : null }));
@@ -4041,8 +4042,8 @@ function sweepStatus(): HTMLElement {
       h("span", { class: "src-time" }, timeText),
       busy ? h("span", { class: "src-act" }, h("span", { class: "spinner" }))
         : h("button", {
-            class: "src-act", disabled: running, "aria-label": `Check ${name} now`, "data-focus": `source:${o.source}`,
-            title: `Check ${name} now${o.last_ok_at && !off ? `: reads what's new since ${shortWhen(o.last_ok_at)}` : ""}${o.source === "github" ? " (no Claude run)" : ""}`,
+            class: "src-act", disabled: running || !!paused, "aria-label": `Check ${name} now`, "data-focus": `source:${o.source}`,
+            title: paused ?? `Check ${name} now${o.last_ok_at && !off ? `: reads what's new since ${shortWhen(o.last_ok_at)}` : ""}${o.source === "github" ? " (no Claude run)" : ""}`,
             onclick: () => void runNow(o.source),
           }, "↻"));
   };
@@ -4050,12 +4051,13 @@ function sweepStatus(): HTMLElement {
   const scopeName = r.scope ? SOURCE_NAME[r.scope as Source] ?? r.scope : "";
   const line = running
     ? [h("span", { class: "spinner" }), h("span", { class: "src-line-text" }, scopeName ? `Checking ${scopeName}…` : "Sweeping…")]
+    : paused ? [h("span", { class: "src-dot warn" }), h("span", { class: "src-line-text" }, "Sweeps paused")]
     : !overview.length
       ? [h("span", { class: "src-dot none" }), h("span", { class: "src-line-text" }, "No sweeps yet")]
       : [h("span", { class: `src-dot${errors ? " bad" : ""}` }),
          h("span", { class: "src-line-text" },
            errors ? h("span", { class: "src-err" }, plural(errors, "error")) : next ? `next ${next}` : "All OK")];
-  const label = running ? "Sweep running" : errors ? `${plural(errors, "source")} with an error` : "All sources OK";
+  const label = running ? "Sweep running" : paused ? "Sweeps paused by the weekly cap" : errors ? `${plural(errors, "source")} with an error` : "All sources OK";
   const menu = h("details", { class: "drop-menu src-menu", open: state.sourcesOpen,
     ontoggle: (e: Event) => { state.sourcesOpen = (e.currentTarget as HTMLDetailsElement).open; } },
     h("summary", { class: "src-line", title: `${label}. Click for each source (r)`, "aria-label": `${label}: show sources`,
@@ -4063,11 +4065,13 @@ function sweepStatus(): HTMLElement {
     h("div", { class: "menu src-pop", role: "dialog", "aria-label": "Sources" },
       h("div", { class: "src-pop-head" }, h("b", {}, "Sources"),
         h("span", { class: "muted small", title: nextTip },
-          [r.started_at ? `last sweep ${shortWhen(r.started_at)}` : "", next ? `next ${next}` : ""].filter(Boolean).join(" · "))),
+          [r.started_at ? `last sweep ${shortWhen(r.started_at)}` : "", next ? `next ${next}` : ""].filter(Boolean).join(" · ")),
+        paused ? h("span", { class: "src-paused" }, paused) : ""),
       overview.length ? h("div", { class: "src-list" }, ...overview.map(row))
         : h("p", { class: "muted small" }, "No sweeps yet."),
       h("div", { class: "src-pop-foot" },
-        h("button", { class: "primary small-btn", disabled: running, title: "Sweep every source now", "data-focus": "run-all",
+        h("button", { class: "primary small-btn", disabled: running || !!paused, title: paused ?? "Sweep every source now",
+          "data-focus": "run-all",
           onclick: () => void runNow() }, running && !r.scope ? "Sweeping…" : "Run all"),
         h("button", { class: "link-btn", "data-focus": "sweep-history", onclick: () => {
           state.sourcesOpen = false;
@@ -4266,6 +4270,10 @@ const settingsCtx: SettingsCtx = {
   rerender: () => { if (state.tab === "settings") render(); },
   themeChanged: () => renderHeader(),
   runNow: (source) => void runNow(source).then(() => settingsCtx.rerender()),
+  weeklyCapChanged: () => {
+    invalidateInsights();
+    void loadRun().then(renderHeader).catch(() => undefined);
+  },
   running: () => state.run.status === "running",
   toast: (m) => void toast(m),
   meta: () => state.meta,
