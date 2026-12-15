@@ -66,6 +66,8 @@ After an update, macOS can ask whether `todohub-backend` can use the Linear key 
   - During the day, the list shows what is late and due. Claude writes a short note at midday.
   - In the evening, the wrap-up shows what you did and suggests a next step for each open issue. **Wrap my day** moves the rest to the next workday.
 - **Client** and **Internal:** all your open Linear issues.
+  - Your sub-issues sit under their parent. Click the count on a parent row, or press **→** and **←**, to show or hide them.
+- **Reading pane:** click a sub-issue to open it in the same pane. Press **esc**, or click **← parent**, to go back.
 - **?** shows every keyboard shortcut.
 
 TodoHub never sends a message for you. A drafted reply is copied, or saved as a Gmail draft, for you to send.
