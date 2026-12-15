@@ -3,6 +3,7 @@ import { api, ApiError, isOff, waitForBackend } from "./api";
 import { copyText, h, link, loadPref, modal, pageHead, savePref, svg } from "./dom";
 import type { Child } from "./dom";
 import { closePicker, picker } from "./picker";
+import { flatten, forest } from "./subtree";
 import { insightsView, invalidateInsights, showSweepHistory } from "./insights";
 import { loadPulls, pullsCount, pullsKey, pullsView, setupPulls } from "./pulls";
 import { inTauri, notifyOnce, notifySweep, onDesktopEvent, setTrayCount, startTab } from "./desktop";
@@ -15,7 +16,8 @@ import { lockIcon, membersText } from "./teams";
 import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, groupMark, taskAvatar } from "./avatars";
 import type { Category } from "./avatars";
 import { closedType, dueLabel, isInOwnProject, isoDay, isOpen, localToday, when } from "./issues";
-import { detailBody, details, loadDetail, PANE_KEYS, paneKey, postToUndoIn, rebuildKeepingPane, setDescription, setupPane, titleField } from "./pane";
+import { backFromSub, backLine, detailBody, details, keepSub, loadDetail, PANE_KEYS, paneKey, paneView, postToUndoIn, rebuildKeepingPane,
+  setDescription, setupPane, subIsOpen, titleField } from "./pane";
 import { closeStart, dismissStart, forgetStart, isStartOpen, reviewTargets, setupStart, startItems, startPopover } from "./start";
 import { renderMarkdown } from "./markdown";
 import { installUpdate, RELEASES_URL, update, watchForUpdates } from "./update";
@@ -51,6 +53,8 @@ const SCHEDULE_HOURS = [8, 10, 12, 14, 16];     // until the settings load
 const KIND_NAME: Record<string, string | undefined> = {
   waiting: "Waiting on", close: "Looks done", comment: "Issue update",
 };
+
+const FOLDED = "todohub.folded";        // the rows whose sub-issues are hidden in Client and Internal: "<id> <id>"
 
 const state = {
   tab: "inbox" as Tab,
@@ -109,6 +113,7 @@ const state = {
   allProjects: false,                 // sidebar: list every Dev project, not just the first few
   pickedClient: null as string | null, // the client (Client tab) or project (Internal tab) the sidebar filtered to
   pickedProject: null as string | null, // a project from the sidebar: its Client and Internal issues together
+  folded: new Set((loadPref(FOLDED) ?? "").split(" ").filter(Boolean)),   // rows whose sub-issues are hidden
 };
 
 /** "board" is the old name for the by-status layout. */
@@ -586,11 +591,13 @@ function editIssue(issue: IssuePreview, change: IssueEdit, rerender?: boolean): 
 function editIssue(issue: Issue, change: Omit<IssueEdit, "description">, rerender?: boolean): Promise<boolean>;
 async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerender = true): Promise<boolean> {
   try {
+    const listed = state.issues.some((i) => i.id === issue.id);      // yours and open: not a teammate's sub-issue
     const updated = await api.editIssue(issue.id, change);
     const status = state.meta?.states.find((s) => s.id === updated.state.id);
     const closed = closedType(status?.type ?? updated.state.type);
     state.issues = closed ? state.issues.filter((i) => i.id !== issue.id)
       : state.issues.map((i) => (i.id === issue.id ? updated : i));
+    keepSub(updated);
     if (change.description !== undefined) setDescription(issue.id, change.description);
     // The reverse change: put back whatever this edit replaced.
     const before: IssueEdit = {};
@@ -615,7 +622,8 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
       const restored = await api.editIssue(issue.id, before);
       state.issues = state.issues.some((i) => i.id === issue.id)
         ? state.issues.map((i) => (i.id === issue.id ? restored : i))
-        : [restored, ...state.issues];
+        : listed ? [restored, ...state.issues] : state.issues;
+      keepSub(restored);
       if (before.description !== undefined) setDescription(issue.id, before.description);
       if ("milestone" in before && restored.milestone !== before.milestone)
         return `${issue.identifier} has no milestone: ${before.milestone} is not in the list from Linear now`;
@@ -653,6 +661,7 @@ async function deleteIssue(i: Issue) {
     state.issues = state.issues.filter((x) => x.id !== i.id);
     state.today = state.today.filter((t) => t.issue_id !== i.id);
     details.delete(i.id);
+    keepSub(null, i.id);
     state.briefAt = 0;                 // the plan and wrap-up shouldn't count it any more
     offerUndo(`${i.identifier} deleted (in Linear's trash)`, `${i.identifier} restored`, async () => {
       const back = await api.restoreIssue(i.id, today_position);
@@ -1895,10 +1904,11 @@ function inboxItem(c: Candidate, on: boolean): HTMLElement {
 /** One issue in the Client or Dev list: star, avatar, the full title, then one quiet line with
  *  status, ID, the other field (project on Client, client on Dev), priority, due date and slips.
  *  Click to read it in the pane; the star adds it to Today. */
-/** A row in Client, Dev and Calendar. ``due``: show the due date (Calendar shows it in the group heading instead).
+/** A row in Client, Dev and Calendar. ``depth``: how far under its parent row a sub-issue sits.
+ *  ``due``: show the due date (Calendar shows it in the group heading instead).
  *  ``withMilestone``: name the issue's milestone (a project's page by status). */
 function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField: "client" | "project" | null,
-  nested = false, due = true, withMilestone = false): HTMLElement {
+  depth = 0, due = true, withMilestone = false): HTMLElement {
   const today = localToday();
   const on = state.listSel[kind] === i.id;
   const picked = state.today.some((t) => t.issue_id === i.id);
@@ -1920,12 +1930,13 @@ function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField:
     : i.due_date === today ? h("span", { class: "due-today" }, "due today") : `due ${shortDay(i.due_date)}`);
   if (slip && slip.count) bits.push(slipTag(slip));
   // A sub-issue whose parent isn't shown above it says which issue it belongs to.
-  if (i.parent && !nested) bits.push(`↳ ${i.parent.identifier} ${i.parent.title}`);
+  if (i.parent && !depth) bits.push(`↳ ${i.parent.identifier} ${i.parent.title}`);
   const meta = h("span", { class: "tl-meta" });
   bits.filter((x) => x !== "").forEach((b, n) => { if (n) meta.append(" · "); meta.append(b); });
   return h("div", {
-    class: `tl-item ll-item${on ? " sel" : ""}${nested ? " child" : ""}${i.priority === 1 || i.priority === 2 ? ` prio-${i.priority}` : ""}${state.highlight.has(i.identifier) ? " hl" : ""}`,
-    style: state.highlight.has(i.identifier) ? `--elapsed: ${Date.now() - state.highlightAt}ms` : undefined,
+    class: `tl-item ll-item${on ? " sel" : ""}${depth ? " child" : ""}${i.priority === 1 || i.priority === 2 ? ` prio-${i.priority}` : ""}${state.highlight.has(i.identifier) ? " hl" : ""}`,
+    style: [depth > 1 ? `--depth: ${depth}` : "", state.highlight.has(i.identifier) ? `--elapsed: ${Date.now() - state.highlightAt}ms` : ""]
+      .filter(Boolean).join("; ") || undefined,
     tabindex: "0", "data-id": i.id, role: "option", "aria-selected": String(on),
     onclick: (e: Event) => {
       if ((e.target as HTMLElement).closest("a, button")) return;
@@ -1996,6 +2007,48 @@ function headSummary(bits: (string | Node)[]): HTMLElement {
 }
 
 /** ↑/↓ (or j/k) in Client and Dev. */
+/** The count of your open sub-issues under a row; a click (or → and ←) shows or hides them. */
+function foldButton(i: Issue, under: number): HTMLElement {
+  const shown = !state.folded.has(i.id);
+  return h("button", {
+    class: "sub-fold", "aria-expanded": String(shown), "aria-label": `${shown ? "Hide" : "Show"} ${under} sub-issue${under === 1 ? "" : "s"}`,
+    title: `${under} of your open sub-issues. ${shown ? "Hide" : "Show"} them (${shown ? "←" : "→"})`,
+    onclick: () => toggleFold(i.id),
+  }, svg("svg", { width: 8, height: 8, viewBox: "0 0 8 8", "aria-hidden": "true" },
+    svg("path", { d: "M2.5 1 5.5 4 2.5 7", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" })),
+  String(under));
+}
+
+/** Hide or show the rows under ``id``. A selected row that gets hidden hands the selection to ``id``. */
+function toggleFold(id: string) {
+  const kind = state.tab as "client" | "dev";
+  if (state.folded.delete(id)) savePref(FOLDED, [...state.folded].join(" "));
+  else {
+    state.folded.add(id);
+    // Only rows in the list stay remembered.
+    savePref(FOLDED, [...state.folded].filter((x) => state.issues.some((i) => i.id === x)).join(" "));
+    const find = (x: string) => state.issues.find((i) => i.id === x);
+    for (let p = find(state.listSel[kind] ?? "")?.parent; p; p = find(p.id)?.parent) {
+      if (p.id === id) { state.listSel[kind] = id; break; }
+    }
+  }
+  render();
+}
+
+/** → shows the selected row's sub-issues, ← hides them, or on a sub-issue selects its parent row. */
+function foldKey(show: boolean): boolean {
+  const kind = state.tab as "client" | "dev";
+  const id = state.listSel[kind];
+  const fold = document.querySelector(".ll-item.sel .sub-fold");
+  if (id && fold && (fold.getAttribute("aria-expanded") === "true") !== show) { toggleFold(id); return true; }
+  const parent = show ? null : state.issues.find((i) => i.id === id)?.parent?.id;
+  if (!parent || !listOrder.ids.includes(parent)) return false;
+  state.listSel[kind] = parent;
+  render();
+  document.querySelector(".ll-item.sel")?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
 function stepList(delta: number) {
   const kind = state.tab as "client" | "dev";
   if (!listOrder.ids.length) return;
@@ -3358,6 +3411,11 @@ function todayStage(ctx: TodayCtx): HTMLElement {
             ctx.b.checkin ? h("div", { class: "td-acts" }, h("button", { class: "td-btn", onclick: () => showCheckin(ctx.b.checkin!) }, "Weekly check-in")) : ""]
         : [h("h2", {}, "Nothing left on Today."), h("p", {}, `${ctx.b.error ? CLOSED_UNREAD : `${ctx.b.completed_today.length} done.`} The wrap-up comes in with the 4 PM sweep.`)])));
   }
+  const { issue: sub, back } = paneView(i);
+  if (back) {
+    return h("article", { class: "td-st", "aria-label": sub.identifier },
+      backLine(back), stageTop(sub, ""), titleField(sub, "h2"), ...stageBody(sub, false));
+  }
   const body = ctx.off.includes(i) ? offStage(i, ctx) : ctx.moment === "wrapup" ? wrapStage(i, ctx) : focusStage(i, ctx);
   return h("article", { class: "td-st", "aria-label": i.identifier }, ...body);
 }
@@ -3475,7 +3533,7 @@ function todayKey(e: KeyboardEvent): boolean {
   }
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
     const ctx = todayCtx(b);
-    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel)) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
+    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel) && !subIsOpen()) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
     return false;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -3532,8 +3590,10 @@ function todayView(): HTMLElement {
 /** The reading pane for one issue (Today, Client, Dev and Calendar): its ID, client or project and
  *  slips, the title, one row with issueFields, then Block time (on Today) or Add to Today, and ⋯;
  *  below, the description, sub-issues and comments. */
-function issuePane(i: Issue): HTMLElement {
+function issuePane(root: Issue): HTMLElement {
+  const { issue: i, back } = paneView(root);
   const t = state.today.find((x) => x.issue_id === i.id);
+  const mine = state.issues.some((x) => x.id === i.id);       // Today holds your open issues only
   loadDetail(i.id);
   const more = h("details", { class: "drop-menu pane-menu" },
     h("summary", { class: "ghost-btn small-btn icon-more", title: "More", "aria-label": "More actions" }, "⋯"),
@@ -3546,14 +3606,15 @@ function issuePane(i: Issue): HTMLElement {
         confirmDelete(i);
       } }, "Delete…")));
   return h("section", { class: "tl-pane", "aria-label": i.identifier },
+    back ? backLine(back) : "",
     h("span", { class: "tl-meta" }, link(`${i.identifier} ↗`, i.url, "ident"), [i.client ?? i.project].filter(Boolean).map((x) => ` · ${x}`).join(""),
       state.slips?.slips[i.id] ? " · " : "", slipTag(state.slips?.slips[i.id])),
     titleField(i, "h3"),
     // One row: issueFields, then Block time (or Add to Today) and ⋯.
     h("div", { class: "tl-fields" }, ...issueFields(i),
       h("span", { class: "tl-actions" },
-        t ? blockControls(t) : h("button", { class: "ghost small-btn", title: "Star it for Today (then you can block time for it)",
-          onclick: () => void toggleToday(i.id) }, "☆ Add to Today"),
+        t ? blockControls(t) : mine ? h("button", { class: "ghost small-btn", title: "Star it for Today (then you can block time for it)",
+          onclick: () => void toggleToday(i.id) }, "☆ Add to Today") : "",
         more, startPopover(i))),
     detailBody(i.id),
   );
@@ -3594,14 +3655,8 @@ function listView(kind: "client" | "dev"): HTMLElement {
   if (!state.issuesLoaded) return h("div", { class: "empty" }, h("p", { class: "muted" }, "Loading from Linear…"));
   const items = state.issues.filter((i) => i.list === kind && matches(i));
   if (!items.length) return h("div", { class: "empty" }, h("p", {}, state.filter ? "No issues match the filter." : "No open issues."));
-  // Sub-issues sit under their parent when the parent is in this list too.
-  const shown = new Set(items.map((i) => i.id));
-  const children = new Map<string, Issue[]>();
-  const top: Issue[] = [];
-  for (const i of items) {
-    if (i.parent && shown.has(i.parent.id)) children.set(i.parent.id, [...(children.get(i.parent.id) ?? []), i]);
-    else top.push(i);
-  }
+  // Sub-issues sit under their parent when the parent is in this list too, at every depth.
+  const { top, kids } = forest(items);
   const groups = new Map<string, Issue[]>();
   for (const i of top) {
     const key = (kind === "client" ? i.client : i.project) ?? "No project";
@@ -3611,20 +3666,21 @@ function listView(kind: "client" | "dev"): HTMLElement {
     a === "No project" ? 1 : b === "No project" ? -1 : a.localeCompare(b));
   const field = kind === "client" ? "client" : "project";
   const order: Issue[] = [];
-  const withChildren = (i: Issue): HTMLElement[] => {
-    const kids = (children.get(i.id) ?? []).sort(sortIssues);
-    order.push(i, ...kids);
-    return [listItem(kind, i, field), ...kids.map((c) => listItem(kind, c, field, true))];
-  };
   const sections = names.map((name) => {
-    const list = groups.get(name)!.sort(sortIssues);
-    const all = list.flatMap((i) => [i, ...(children.get(i.id) ?? [])]);
+    const list = groups.get(name)!;
+    const all = flatten(list, kids, sortIssues, new Set()).map((r) => r.item);
+    const rows = flatten(list, kids, sortIssues, state.folded);
+    order.push(...rows.map((r) => r.item));
     const lead = groupMark(name === "No project" ? null : { kind: kind === "client" ? "client" : "project", name });
     return h("section", { class: "ll-group" },
       groupHead(name, lead, all,
         kind === "client" && name !== "No project"
           ? h("button", { class: "link-btn group-action", onclick: () => void showSummary(name) }, "Weekly summary") : ""),
-      ...list.flatMap(withChildren),
+      ...rows.map((r) => {
+        const row = listItem(kind, r.item, field, r.depth);
+        if (r.under) { row.classList.add("has-fold"); row.append(foldButton(r.item, r.under)); }
+        return row;
+      }),
     );
   });
   return listWithPane(kind, sections, order);
@@ -3780,7 +3836,7 @@ function statusView(kind: "client" | "dev", only?: (i: Issue) => boolean): HTMLE
   return listWithPane(kind, [
     ...groups.map(({ s, list }) => h("section", { class: `ll-group st-group st-${s.type}` },
       groupHead(s.name, h("span", { class: `sdot ll-dot ${statusClass(s)}` }), list),
-      ...list.map((i) => listItem(kind, i, field, false, true, !!only)),     // only: a project's page
+      ...list.map((i) => listItem(kind, i, field, 0, true, !!only)),     // only: a project's page
     )),
     backlogToggle(backlog.length),
   ], shown);
@@ -4214,7 +4270,7 @@ setupCalendar({
   toast: (m) => void toast(m),
   issues: () => state.issuesLoaded ? state.issues.filter((i) => i.due_date) : null,
   matches,
-  row: (i, due) => listItem("calendar", i, null, false, due),
+  row: (i, due) => listItem("calendar", i, null, 0, due),
   pane: issuePane,
   slip: (i) => slipTag(state.slips?.slips[i.id]),
   selected: () => state.listSel.calendar,
@@ -4393,6 +4449,8 @@ const SHORTCUTS: [string, string, (() => boolean)?][] = [
   ["⇧⌘R", "Reload: restart the backend and the window after a code change"],
   ["e", "Edit the title (an Inbox card, or the issue in Today, Client and Internal)"],
   ["⇧E · ⇧S · ⇧C", "Today, Client, Internal: edit the description · add a sub-issue · comment (⌘↵ posts)"],
+  ["↵ · esc", "Reading pane: open the focused sub-issue in the pane · back to its parent"],
+  ["→ · ←", "Client, Internal: show · hide the selected issue's sub-issues (← on a sub-issue selects its parent)"],
   ["⇧L · ⇧P", "An Inbox card, or the issue in Today, Client and Internal: pick the client · the project (type part of a name)"],
   ["p", "Today, Client, Internal: start the issue in periscope (a worktree, Claude and a prompt)", () => !!state.meta?.periscope],
   ["p", "Pull requests (To review): review the selected pull request (a worktree, Claude and a prompt)", () => reviewTargets(state.meta).length > 0],
@@ -4565,6 +4623,10 @@ document.addEventListener("keydown", (e) => {
     moveFocus(e.key === "ArrowUp" ? -1 : 1);
     return;
   }
+  if (e.key === "Escape" && !e.metaKey && !document.querySelector(".overlay, details.drop-menu[open]") && backFromSub()) {
+    e.preventDefault();
+    return;
+  }
   if (state.tab === "today" && !document.querySelector(".overlay") && todayKey(e)) return;
   if (state.tab === "pulls" && !document.querySelector(".overlay") && pullsKey(e)) return;
   if (state.tab === "calendar" && !document.querySelector(".overlay") && calendarKey(e)) return;
@@ -4572,6 +4634,11 @@ document.addEventListener("keydown", (e) => {
   if (issueList && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
     e.preventDefault();
     stepList(e.key === "ArrowUp" ? -1 : 1);
+    return;
+  }
+  if (issueList && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")
+      && foldKey(e.key === "ArrowRight")) {
+    e.preventDefault();
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".overlay")) return;

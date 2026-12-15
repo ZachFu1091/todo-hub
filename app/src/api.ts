@@ -616,9 +616,10 @@ export interface IssueEdit {
   milestone?: string | null;
 }
 
-/** A sub-issue in the reading pane. */
+/** A sub-issue in the reading pane, with its own sub-issues: two levels under the pane's issue. */
 export interface SubIssue extends Issue {
   assignee: string | null;
+  sub_issues: SubIssue[];
 }
 
 export interface TodayItem {

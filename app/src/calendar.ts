@@ -8,6 +8,7 @@ import type { Issue } from "./api";
 import { taskAvatar } from "./avatars";
 import { h, loadPref, pageHead, savePref, svg } from "./dom";
 import { isoDay, localToday } from "./issues";
+import { subIsOpen } from "./pane";
 import { currentSides } from "./settings";
 
 export interface CalendarCtx {
@@ -187,7 +188,7 @@ function picks(i: Issue): HTMLElement {
 
 function paneFor(i: Issue): HTMLElement {
   const pane = ctx.pane(i);
-  pane.querySelector(".tl-fields")?.after(picks(i));
+  if (!subIsOpen()) pane.querySelector(".tl-fields")?.after(picks(i));      // the quick dates move the selected issue
   return pane;
 }
 
@@ -535,6 +536,8 @@ export function calendarKey(e: KeyboardEvent): boolean {
   };
   // An open status or priority menu in the pane takes the digits.
   const menu = !!document.querySelector("details.pill-menu[open]");
+  // They move the selected issue's date: not while one of its sub-issues is open in the pane.
+  if (["[", "]", "{", "}"].includes(e.key) && subIsOpen()) return false;
   switch (e.key) {
     case "j": case "ArrowDown": step(1); break;
     case "k": case "ArrowUp": step(-1); break;

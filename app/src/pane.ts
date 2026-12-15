@@ -47,6 +47,61 @@ export function rebuildKeepingPane(rebuild: () => void) {
 type Detail = { at: number; loading?: true; error?: string; issue?: IssuePreview };
 export const details = new Map<string, Detail>();           // reading pane content, by issue id
 
+// The sub-issues opened in the reading pane, from the issue the page selected (``root``) down.
+let opened: { root: string; trail: SubIssue[] } | null = null;
+
+/** What the reading pane for ``root`` shows: the last sub-issue opened in it, with the issue that
+ *  back (esc) returns to; or ``root`` itself. A pane for another issue forgets what was open. */
+export function paneView(root: Issue): { issue: Issue; back: Issue | null } {
+  if (opened?.root !== root.id) opened = null;
+  const trail = opened?.trail ?? [];
+  // An issue in your list has the newest copy; the trail keeps a teammate's one up to date (keepSub).
+  const fresh = (x: Issue) => ctx.state.issues.find((y) => y.id === x.id) ?? x;
+  if (!trail.length) return { issue: root, back: null };
+  return { issue: fresh(trail.at(-1)!), back: trail.length > 1 ? fresh(trail.at(-2)!) : root };
+}
+
+/** A sub-issue is open in the reading pane: the page's keys for its parent must wait. */
+export function subIsOpen(): boolean {
+  return !!opened?.trail.length;
+}
+
+function openSub(from: IssuePreview, path: SubIssue[]) {
+  if (!opened?.trail.length) opened = { root: from.id, trail: [] };
+  opened.trail.push(...path);
+  ctx.render();
+  const pane = document.querySelector<HTMLElement>(PANE);
+  if (pane) pane.scrollTop = 0;
+  pane?.querySelector<HTMLElement>(".pane-back button")?.focus({ preventScroll: true });
+}
+
+/** Back to the issue the pane showed before (esc). False when no sub-issue is open. */
+export function backFromSub(): boolean {
+  if (!opened?.trail.length) return false;
+  const left = opened.trail.pop()!;
+  loadDetail(opened.trail.at(-1)?.id ?? opened.root, true);      // the statuses in its tree may have changed
+  ctx.render();
+  document.querySelector<HTMLElement>(`[data-focus="${CSS.escape(`open:${left.id}`)}"]`)?.focus({ preventScroll: true });
+  return true;
+}
+
+/** Keep the opened sub-issues in step with an edit (``changed``) or a delete (``gone``). */
+export function keepSub(changed: Issue | null, gone?: string) {
+  if (!opened) return;
+  const at = gone ? opened.trail.findIndex((x) => x.id === gone) : -1;
+  if (at >= 0) opened.trail.length = at;
+  if (changed) opened.trail = opened.trail.map((x) => (x.id === changed.id ? { ...x, ...changed } : x));
+}
+
+/** The line over an opened sub-issue: back to ``to``, with its title. */
+export function backLine(to: Issue): HTMLElement {
+  return h("div", { class: "pane-back" },
+    h("button", { type: "button", class: "link-btn", "data-focus": "pane-back", title: `Back to ${to.identifier} (esc)`,
+      onclick: () => backFromSub() }, `← ${to.identifier}`),
+    h("span", { class: "pane-back-title" }, to.title),
+    h("kbd", {}, "esc"));
+}
+
 // Text typed in the pane, by "<issue id>:<field>" (title, description, comment, sub), until it's
 // saved. Re-renders rebuild the fields from it, so a sweep finishing or the list reloading never
 // loses what you typed. A title or description draft also means its editor is open.
@@ -321,33 +376,43 @@ async function saveDescription(i: IssuePreview, box: HTMLTextAreaElement) {
  *  Todo), in any team; a canceled one shows its status without a box. Type in "Add sub-issue"
  *  (⇧S) and press Enter; the box stays ready for the next. */
 function subIssuesSection(i: IssuePreview): HTMLElement {
-  const today = localToday();
   const key = `${i.id}:sub`;
   const subs = i.sub_issues;
   return h("section", {},
     subs.length ? h("h4", {}, `Sub-issues · ${subs.length}`) : "",
-    subs.length ? h("ul", { class: "tl-subs" }, ...subs.map((s) => {
-      const done = s.state.type === "completed";
-      const open = isOpen(s);
-      // Canceled and duplicate ones are closed but not done: no box.
-      return h("li", { class: open ? "" : "closed" },
-        open || done
-          ? h("input", { type: "checkbox", checked: done, disabled: ctx.state.busy.has(`${s.id}:tick`), title: done ? "Reopen" : "Mark done",
-              "aria-label": `${done ? "Reopen" : "Mark done"}: ${s.identifier}`, "data-focus": s.id,
-              onchange: () => void tickSubIssue(i, s) })
-          : h("span", { class: "sub-gap", "aria-hidden": "true" }),
-        link(s.identifier, s.url, "ident"),
-        h("span", { class: "dtitle" }, s.title),
-        open && s.due_date && s.due_date < today
-          ? h("span", { class: "late small" }, dueLabel(s.due_date, today).replace("overdue", "late")) : "",
-        h("span", { class: "muted small" }, s.assignee && s.assignee !== i.assignee ? `${s.state.name} · ${s.assignee}` : s.state.name));
-    })) : "",
+    subs.length ? subList(i, subs, []) : "",
     h("input", {
       class: "sub-add", placeholder: "+ Add sub-issue", maxLength: 200, value: paneDrafts.get(key) ?? "", readOnly: ctx.state.busy.has(key),
       "aria-label": `Add sub-issue to ${i.identifier}`, "data-pane": "sub", "data-edit": key,
       oninput: (e: Event) => { paneDrafts.set(key, (e.target as HTMLInputElement).value); forgetPost(key); },
       onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); void addSubIssue(i); } },
     }));
+}
+
+/** ``subs`` as rows, each with its own sub-issues under it. A click on a row opens that sub-issue in
+ *  this pane; ``path`` is the sub-issues above ``subs``, so back goes up one level at a time. */
+function subList(i: IssuePreview, subs: SubIssue[], path: SubIssue[]): HTMLElement {
+  const today = localToday();
+  return h("ul", { class: "tl-subs" }, ...subs.map((s) => {
+    const done = s.state.type === "completed";
+    const open = isOpen(s);
+    return h("li", { class: open ? "" : "closed" },
+      h("div", { class: "sub-line" },
+        // Canceled and duplicate ones are closed but not done: no box.
+        open || done
+          ? h("input", { type: "checkbox", checked: done, disabled: ctx.state.busy.has(`${s.id}:tick`), title: done ? "Reopen" : "Mark done",
+              "aria-label": `${done ? "Reopen" : "Mark done"}: ${s.identifier}`, "data-focus": s.id,
+              onchange: () => void tickSubIssue(i, s) })
+          : h("span", { class: "sub-gap", "aria-hidden": "true" }),
+        h("button", { type: "button", class: "sub-row", "data-focus": `open:${s.id}`, title: `Open ${s.identifier} here (↵)`,
+            onclick: () => openSub(i, [...path, s]) },
+          h("span", { class: "ident" }, s.identifier),
+          h("span", { class: "dtitle" }, s.title),
+          open && s.due_date && s.due_date < today
+            ? h("span", { class: "late small" }, dueLabel(s.due_date, today).replace("overdue", "late")) : "",
+          h("span", { class: "muted small" }, s.assignee && s.assignee !== i.assignee ? `${s.state.name} · ${s.assignee}` : s.state.name))),
+      s.sub_issues.length ? subList(i, s.sub_issues, [...path, s]) : "");
+  }));
 }
 
 /** Tick: Done (doneStatus), as Mark done uses; untick: Todo (todoStatus). */
@@ -357,9 +422,11 @@ async function tickSubIssue(parent: IssuePreview, sub: SubIssue) {
   const to = done ? ctx.doneStatus() : ctx.todoStatus();
   if (!to) { ctx.toast(`Couldn't find a ${done ? "done" : "to-do"} status for this team`); ctx.render(); return; }
   // The pane's copy shows the new status at once; the reload after the save confirms it.
+  const withState = (subs: SubIssue[], st: SubIssue["state"]): SubIssue[] =>
+    subs.map((x) => (x.id === sub.id ? { ...x, state: st } : { ...x, sub_issues: withState(x.sub_issues, st) }));
   const show = (st: SubIssue["state"]) => {
     const d = details.get(parent.id);
-    if (d?.issue) d.issue = { ...d.issue, sub_issues: d.issue.sub_issues.map((x) => (x.id === sub.id ? { ...x, state: st } : x)) };
+    if (d?.issue) d.issue = { ...d.issue, sub_issues: withState(d.issue.sub_issues, st) };
   };
   const reload = async () => { loadDetail(parent.id, true); await ctx.loadIssues().catch(() => undefined); };
   if (done) ctx.state.briefAt = 0;               // the wrap-up's "done today" should include it
