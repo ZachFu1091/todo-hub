@@ -213,21 +213,7 @@ When Anthropic's connector service is down, the connector sources a sweep couldn
 
    Without it, macOS says that Apple "could not verify that TodoHub is free of malware", or that the app "is damaged". If you already saw that message, run the command, then open TodoHub again.
 
-4. Set up with the command line inside the app:
-
-   ```bash
-   todohub=/Applications/TodoHub.app/Contents/MacOS/todohub-backend
-   $todohub cli init              # creates ~/Library/Application Support/TodoHub
-   ```
-
-   In `config.toml` there, set `team_key` (for example `"ENG"`) under `[linear]`. Then:
-
-   ```bash
-   $todohub cli set-linear-key    # Linear personal API key (hidden input, saved in Keychain)
-   $todohub cli check             # Linear, Claude Code, gh, schedule, settings
-   ```
-
-5. Open TodoHub. In **Settings → Schedule**, click **Set it up**.
+4. Open TodoHub. The setup asks for your Linear API key and your team, and checks that Claude Code is installed and signed in. Claude Desktop, the GitHub command line (`gh`) and the sweep schedule can wait: each has a step with a link or a **Set it up** button.
 
 You also need Claude Code (`claude`), signed in, and `gh`, signed in, for GitHub reviews and the Pull requests tab.
 

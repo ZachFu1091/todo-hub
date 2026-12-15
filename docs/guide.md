@@ -32,25 +32,13 @@ You need:
 
 ## Set up
 
-1. Run these commands in Terminal:
-
-   ```bash
-   todohub=/Applications/TodoHub.app/Contents/MacOS/todohub-backend
-   $todohub cli init
-   ```
-
-   This makes your settings folder: `~/Library/Application Support/TodoHub`.
-2. Open `config.toml` in that folder. Under `[linear]`, set `team_key` to your Linear team's key, for example `"ENG"`.
-3. Save your Linear key, then check the setup:
-
-   ```bash
-   $todohub cli set-linear-key
-   $todohub cli check
-   ```
-
-   `check` tests Linear, Claude Code, `gh`, the schedule and your settings. Fix each problem that it shows, then run it again.
-4. Open TodoHub. In **Settings → Schedule**, click **Set it up**. By default, TodoHub reads your sources every 2 hours on workdays.
-5. In **Settings → Sources**, untick the sources that you do not want. Click **Check all now** for a first read.
+1. Open TodoHub. The setup shows one step at a time:
+   - **Linear key:** paste your Linear personal API key, then click **Check and save**. TodoHub keeps it in your Mac's Keychain.
+   - **Your team:** pick the Linear team where approved tasks go.
+   - **Claude Code:** TodoHub checks that it is installed and signed in. **Sign in…** opens Terminal with Claude Code's sign-in.
+   - **Claude Desktop**, **GitHub CLI** and **Schedule** can wait. **Set it up** runs the sweep every 2 hours on workdays.
+2. On the last step, click **Open TodoHub**.
+3. In **Settings → Sources**, untick the sources that you do not want. Click **Check all now** for a first read.
 
 After an update, macOS can ask whether `todohub-backend` can use the Linear key in your Keychain. Choose **Always Allow**.
 
