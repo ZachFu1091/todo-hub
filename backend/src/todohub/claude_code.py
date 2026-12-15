@@ -186,8 +186,7 @@ def open_script(path: Path) -> None:
 def auth_status(settings: Settings) -> dict:
     """What ``claude auth status --json`` says: loggedIn, email, orgName and more; {} when Claude Code gives none."""
     try:
-        proc = subprocess.run([find_claude(settings) or settings.claude_path, "auth", "status", "--json"], env=_env(),
-                              capture_output=True, text=True, timeout=QUICK_SECONDS)
+        proc = subprocess.run([settings.claude_path, "auth", "status", "--json"], env=_env(), capture_output=True, text=True, timeout=QUICK_SECONDS)
         status = json.loads(proc.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         log.warning("No Claude sign-in status: %s", exc)

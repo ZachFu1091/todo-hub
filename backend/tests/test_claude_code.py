@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from todohub import claude_code
+from todohub import claude_code, sweep
 from todohub.api import create_app
 from todohub.config import DEFAULT_CODE_PROMPT, load_settings
 from todohub.db import DB
@@ -583,9 +583,9 @@ def test_find_claude_looks_on_the_sweeps_path(tmp_path, monkeypatch):
     claude.parent.mkdir()
     claude.write_text("#!/bin/sh\n")
     claude.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    assert claude_code.find_claude(load_settings()) == str(claude)
     monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    monkeypatch.setattr(sweep, "EXTRA_PATH", [str(tmp_path / "bin")])
+    assert claude_code.find_claude(load_settings()) == str(claude)
     settings = load_settings()
     settings.claude_path = "claude-not-installed"
     assert claude_code.find_claude(settings) is None

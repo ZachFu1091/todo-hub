@@ -49,9 +49,12 @@ def gh_json(settings: Settings, args: list[str], env: dict | None = None):
 
 
 def gh_state(settings: Settings) -> str:
-    """"ok" when gh is signed in, "signed_out" when it is not, "missing" when it does not run."""
+    """"ok" when gh has a stored sign-in, "signed_out" when it has none, "missing" when it does not run.
+    ``gh auth token`` reads the sign-in on this Mac only; its output (the token) goes nowhere."""
+    from .sweep import _env          # sweep imports this module
     try:
-        proc = subprocess.run([settings.gh_path, "auth", "status"], capture_output=True, text=True, timeout=20)
+        proc = subprocess.run([settings.gh_path, "auth", "token"], env=_env(), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return "missing"
     return "ok" if proc.returncode == 0 else "signed_out"
