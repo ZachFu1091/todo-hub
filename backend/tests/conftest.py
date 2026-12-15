@@ -116,6 +116,9 @@ class FakeLinear:
             make_issue("ENG-2", "Fix outcome report copy"),
         ]
 
+    def viewer_name(self):
+        return "Ada Lovelace"
+
     def team_meta(self, team_key, client_group):
         from todohub.linear import LinearError
         key = team_key or "ENG"      # the tests' config.toml has no team_key

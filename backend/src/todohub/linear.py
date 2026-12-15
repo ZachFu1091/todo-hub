@@ -52,6 +52,10 @@ class LinearError(RuntimeError):
     pass
 
 
+class LinearAuthError(LinearError):
+    """Linear refused the API key."""
+
+
 # The IssueHistory fields that make an entry work, not planning (stats.last_touched). Linear sends null, false or an
 # empty list for a field that did not change.
 WORK_FIELDS = ("toStateId", "toTitle", "updatedDescription", "toPriority", "toAssigneeId", "toProjectId", "toEstimate",
@@ -100,12 +104,15 @@ class Linear:
         except httpx.HTTPError as exc:
             raise LinearError(f"Can't reach Linear: {exc}") from exc
         if resp.status_code == 401:
-            raise LinearError("Linear rejected the API key (401). Run `todohub set-linear-key` again.")
+            raise LinearAuthError("Linear rejected the API key (401).")
         if resp.status_code >= 400 and not resp.headers.get("content-type", "").startswith("application/json"):
             raise LinearError(f"Linear returned HTTP {resp.status_code}.")
         body = resp.json()
-        if body.get("errors"):
-            raise LinearError("; ".join(e.get("message", str(e)) for e in body["errors"]))
+        if errors := body.get("errors"):
+            message = "; ".join(e.get("message", str(e)) for e in errors)
+            if any((e.get("extensions") or {}).get("code") == "AUTHENTICATION_ERROR" for e in errors):
+                raise LinearAuthError(message)
+            raise LinearError(message)
         if not body.get("data"):
             raise LinearError(f"Unexpected response from Linear (HTTP {resp.status_code}).")
         return body["data"]
@@ -153,6 +160,10 @@ class Linear:
             after = conn["pageInfo"]["endCursor"]
 
     # ---- reads ------------------------------------------------------------------------
+    def viewer_name(self) -> str:
+        """Whose key this is. It is the smallest query that checks the key."""
+        return self.gql("query { viewer { name } }")["viewer"]["name"]
+
     def team_meta(self, team_key: str, client_group: str) -> TeamMeta:
         data = self.gql(
             """
