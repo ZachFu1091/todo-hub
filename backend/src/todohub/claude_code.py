@@ -151,10 +151,15 @@ def find_or_add_pr_worktree(repo: str, number: int) -> tuple[str, bool, list[str
     return path, reused, [f"{branch} may be behind #{number}: {problem}"] if problem else []
 
 
+def find_claude(settings: Settings) -> str | None:
+    """Claude Code's full path, on the PATH that the sweeps use; None when it is not there."""
+    return shutil.which(settings.claude_path, path=_env()["PATH"])
+
+
 def start_command(settings: Settings, name: str, session_id: str, prompt: str) -> list[str]:
     """Finds ``claude`` on the PATH that the sweeps use. If it is not there, the terminal's PATH must find it.
     ``--`` ends the options, so a prompt that starts with ``-`` stays the prompt."""
-    claude = shutil.which(settings.claude_path, path=_env()["PATH"]) or settings.claude_path
+    claude = find_claude(settings) or settings.claude_path
     return [claude, "--name", name, "--session-id", session_id, "--", prompt]
 
 
@@ -178,12 +183,18 @@ def open_script(path: Path) -> None:
         raise StartError(f"Could not open the start script: {exc}") from None
 
 
-def account_email(settings: Settings) -> str | None:
-    """The signed-in Claude account's email, from ``claude auth status --json``; None when it gives none."""
+def auth_status(settings: Settings) -> dict:
+    """What ``claude auth status --json`` says: loggedIn, email, orgName and more; {} when Claude Code gives none."""
     try:
-        proc = subprocess.run([settings.claude_path, "auth", "status", "--json"], env=_env(), capture_output=True,
-                              text=True, timeout=QUICK_SECONDS)
-        return json.loads(proc.stdout).get("email") or None
+        proc = subprocess.run([find_claude(settings) or settings.claude_path, "auth", "status", "--json"], env=_env(),
+                              capture_output=True, text=True, timeout=QUICK_SECONDS)
+        status = json.loads(proc.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        log.warning("No Claude account email: %s", exc)
-        return None
+        log.warning("No Claude sign-in status: %s", exc)
+        return {}
+    return status if isinstance(status, dict) else {}
+
+
+def account_email(settings: Settings) -> str | None:
+    """The signed-in Claude account's email; None when Claude Code gives none."""
+    return auth_status(settings).get("email") or None

@@ -576,3 +576,30 @@ def test_pull_start_names_the_claude_for_the_pr(git_repo, push_pr, opened):
                      name_fn=lambda ident, title: named.append((ident, title)) or "pr-812")
     TestClient(app).post(f"{PULL}/claude-code", json={"repo": str(git_repo), "prompt": "Review it.", "title": "Retry"})
     assert named == [("pr-812", "Retry")]
+
+
+def test_find_claude_looks_on_the_sweeps_path(tmp_path, monkeypatch):
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text("#!/bin/sh\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert claude_code.find_claude(load_settings()) == str(claude)
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    settings = load_settings()
+    settings.claude_path = "claude-not-installed"
+    assert claude_code.find_claude(settings) is None
+
+
+def test_auth_status_gives_what_claude_says(tmp_path):
+    settings = load_settings()
+    said = {"loggedIn": True, "email": "ada@example.com", "orgName": "Example Inc."}
+    settings.claude_path = fake_claude(tmp_path, json.dumps(said))
+    assert claude_code.auth_status(settings) == said
+
+
+@pytest.mark.parametrize("stdout", ["not json", "[]"])
+def test_auth_status_is_empty_when_claude_gives_nothing_useful(tmp_path, stdout):
+    settings = load_settings()
+    settings.claude_path = fake_claude(tmp_path, stdout)
+    assert claude_code.auth_status(settings) == {}

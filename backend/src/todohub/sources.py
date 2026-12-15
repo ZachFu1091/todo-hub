@@ -48,6 +48,15 @@ def gh_json(settings: Settings, args: list[str], env: dict | None = None):
         raise SourceError("gh returned something that isn't JSON.")
 
 
+def gh_state(settings: Settings) -> str:
+    """"ok" when gh is signed in, "signed_out" when it is not, "missing" when it does not run."""
+    try:
+        proc = subprocess.run([settings.gh_path, "auth", "status"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return "missing"
+    return "ok" if proc.returncode == 0 else "signed_out"
+
+
 def github_review_requests(settings: Settings, env: dict | None = None) -> list[dict]:
     return gh_json(settings, ["search", "prs", "--review-requested=@me", "--state=open",
                               "--json", "number,title,url,repository,author,updatedAt", "--limit", "50"], env) or []
