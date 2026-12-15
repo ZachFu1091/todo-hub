@@ -2,6 +2,15 @@
 
 What changed in each TodoHub release, newest first. The app's update panel shows the newest section, and anyone can read this file.
 
+## v0.21.0
+
+- **Sub-issues, easier to reach:**
+  - **In the reading pane,** the sub-issues show as a tree, two levels deep. Click a sub-issue, or press ↵ on it, to read and edit it in the same pane, a teammate's too. **esc** or **← parent** goes back. The list keeps the parent selected.
+  - **In Client and Internal,** your open sub-issues sit under their parent at every level, so a sub-issue of a sub-issue now shows. A parent row has a count of the rows under it: click it, or press → and ←, to show or hide them. TodoHub remembers the hidden rows on this Mac.
+  - **On Today,** an issue you add brings your open sub-issues with it, and they go with it when it comes off Today or moves to the next day. **For today** on an Inbox card brings the subtasks it adds. A sub-issue sits under its parent, and the parent moves up to where its most urgent sub-issue would be.
+- **Today shows each row's status, and High or Urgent.** **Sort**, at the top right, orders each side by urgency (as before), by status, or by client or project. TodoHub remembers your choice on this Mac.
+- **Set up in the app, with no Terminal:** when TodoHub has no working Linear key or no team, it opens on a setup screen, one step at a time. Paste a Linear API key (TodoHub checks it with Linear and keeps it in the Keychain), pick your team, and check that Claude Code is installed and signed in: **Sign in…** opens Terminal with `claude auth login`. Claude Desktop, the GitHub CLI (with Dev tools on) and the schedule can wait. **Ready** lists every step, and **Open TodoHub** starts the app. If your key and team already work, TodoHub opens as before.
+
 ## v0.20.0
 
 - **Milestones from Linear:** a project with milestones has **By milestone** and **By status** tabs. By milestone shows each milestone in Linear's order, with its target date, your issues and Linear's progress, and marks the next one. In the sidebar, each project shows its next milestone and its date. The reading pane and the Inbox cards have a **Milestone** field, and the sweep suggests a milestone for a card with a project. The morning plan also looks at the issues in each project's next milestone and in late milestones, after the issues that are due, urgent or in progress.
