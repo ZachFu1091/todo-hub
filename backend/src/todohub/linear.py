@@ -573,7 +573,7 @@ class Linear:
             raise LinearError("Linear did not remove the link.")
 
     def issue_preview(self, id_or_identifier: str) -> dict:
-        """An issue with its description, assignee, recent comments and sub-issues, for a quick look."""
+        """An issue with its description, assignee, recent comments and two levels of sub-issues, for a quick look."""
         data = self.gql(
             f"""
             query($id: String!) {{
@@ -582,7 +582,10 @@ class Linear:
                 description createdAt
                 assignee {{ name }}
                 comments(first: 50) {{ nodes {{ body createdAt user {{ name }} }} }}
-                children(first: 50) {{ nodes {{ {ISSUE_FIELDS} assignee {{ name }} }} }}
+                children(first: 50) {{ nodes {{
+                  {ISSUE_FIELDS} assignee {{ name }}
+                  children(first: 50) {{ nodes {{ {ISSUE_FIELDS} assignee {{ name }} }} }}
+                }} }}
               }}
             }}
             """,
