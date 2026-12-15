@@ -98,6 +98,7 @@ def test_check_warns_about_each_status_setting_linear_lacks(tmp_home, monkeypatc
 def test_gh_state(monkeypatch, code, state):
     from todohub import sources
 
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     settings = load_settings()
 
     def run(args, **kw):

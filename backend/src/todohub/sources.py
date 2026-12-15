@@ -50,7 +50,7 @@ def gh_json(settings: Settings, args: list[str], env: dict | None = None):
 
 def gh_state(settings: Settings) -> str:
     """"ok" when gh has a stored sign-in, "signed_out" when it has none, "missing" when it does not run.
-    ``gh auth token`` reads the sign-in on this Mac only; its output (the token) goes nowhere."""
+    ``gh auth token`` does not check the sign-in with GitHub; its output (the token) goes nowhere."""
     from .sweep import _env          # sweep imports this module
     try:
         proc = subprocess.run([settings.gh_path, "auth", "token"], env=_env(), stdout=subprocess.DEVNULL,

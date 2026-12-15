@@ -93,9 +93,9 @@ The checks move out of `cli check` into functions that the CLI and the API share
 
 - **Find Claude Code:** on the PATH that sweeps use (`~/.local/bin`, `/opt/homebrew/bin` and the others in `EXTRA_PATH`). `claude_code.start_command` already finds it this way; it uses the shared function.
 - **Claude Code sign-in:** `claude auth status --json` gives `loggedIn`, `email` and `orgName`. `claude_code.account_email` uses the same call.
-- **gh:** `gh auth token`, on the sweeps' PATH. It reads the sign-in stored on this Mac and sends nothing to GitHub; the token itself goes nowhere. "Not installed" when the command does not run.
+- **gh:** `gh auth token`, on the sweeps' PATH. It reads the sign-in stored on this Mac and does not check it with GitHub (gh may refresh an expiring token); the token itself goes nowhere. "Not installed" when the command does not run.
 
-`cli check` prints the same results as today. One line is shorter: "GitHub (gh): not signed in" no longer repeats gh's own message.
+`cli check` prints the same results as today. One line is shorter: "GitHub (gh): not signed in" no longer repeats gh's own message. A revoked GitHub sign-in now shows as signed in; the sweep still reports it when it uses gh.
 
 ### What does not change
 
