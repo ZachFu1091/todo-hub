@@ -1,8 +1,8 @@
-// The first-run setup (layout A): the steps in a rail, one step in the pane. It shows in place of the app until the
-// Linear key, your team and Claude Code pass (needsSetup in api.ts). Nothing here sends a message.
+// The first-run setup (layout A): the steps in a rail, one step in the pane. It shows when needsSetup (api.ts) says so;
+// Open TodoHub waits for the Linear key, your team and Claude Code. Nothing here sends a message.
 import { api, ApiError } from "./api";
 import type { AppSettings, SetupState, Team } from "./api";
-import { h, link, svg } from "./dom";
+import { h, link, listWords, svg } from "./dom";
 import { hourLabel } from "./settings";
 
 type StepId = "key" | "team" | "claude" | "desktop" | "gh" | "schedule";
@@ -24,7 +24,6 @@ const CLAUDE_DESKTOP_URL = "https://claude.ai/download";
 const GH_URL = "https://cli.github.com";
 
 let root: HTMLElement;
-let onDone: () => void;
 let s: SetupState;
 let settings: AppSettings;
 let teams: Team[] = [];
@@ -33,12 +32,11 @@ let busy = "";            // the action that runs: its control is off until it e
 let error = "";           // the last action's error, shown in the step
 let keyDraft = "";        // the key as typed: a redraw keeps it
 let changingKey = false;
-let focusHead = false;    // after a step change, the focus goes to the step's heading
+let focusHead = false;    // the next render puts the focus on the step's heading
 
-/** Draw the setup in ``into``. ``done`` runs on Open TodoHub. */
-export async function showSetup(into: HTMLElement, state: SetupState, done: () => void): Promise<void> {
+/** Draw the setup in ``into``. */
+export async function showSetup(into: HTMLElement, state: SetupState): Promise<void> {
   root = into;
-  onDone = done;
   s = state;
   try {
     settings = await api.settings();
@@ -46,8 +44,9 @@ export async function showSetup(into: HTMLElement, state: SetupState, done: () =
     root.replaceChildren(h("div", { class: "banner error" }, message(e)));
     return;
   }
-  if (s.linear.state === "ok") teams = await api.teams().catch(() => []);
+  if (s.linear.state === "ok") teams = await api.teams().catch((e) => { error = message(e); return []; });
   cur = steps().find((x) => x.need && x.mark !== "ok")?.id ?? "ready";
+  focusHead = true;
   render();
 }
 
@@ -56,6 +55,7 @@ function message(e: unknown): string {
 }
 
 async function act(key: string, call: () => Promise<void>) {
+  if (busy) return;
   busy = key;
   error = "";
   render();
@@ -65,6 +65,7 @@ async function act(key: string, call: () => Promise<void>) {
     error = message(e);
   } finally {
     busy = "";
+    focusHead = true;
     render();
   }
 }
@@ -75,9 +76,7 @@ async function reload() {
 }
 
 function scheduleText(): string {
-  const hours = settings.schedule.hours.map(hourLabel);
-  const list = hours.length > 1 ? `${hours.slice(0, -1).join(", ")} and ${hours[hours.length - 1]}` : hours[0] ?? "";
-  return `${settings.schedule.days === "weekdays" ? "Weekdays" : "Every day"} at ${list}`;
+  return `${settings.schedule.days === "weekdays" ? "Weekdays" : "Every day"} at ${listWords(settings.schedule.hours.map(hourLabel))}`;
 }
 
 function steps(): Step[] {
@@ -150,7 +149,7 @@ function keyBody(): (Node | string)[] {
       type: "button", class: "link-btn", onclick: () => { changingKey = true; render(); } }, "Change key"))];
   }
   const save = () => {
-    if (!keyDraft.trim() || busy) return;
+    if (!keyDraft.trim()) return;
     void act("key", async () => {
       s = await api.saveLinearKey(keyDraft);
       keyDraft = "";
@@ -210,7 +209,7 @@ function icon(mark: Mark): SVGElement {
   const ring = (color: string, extra: Record<string, string | number> = {}) =>
     circle(`fill:none;stroke:${color}`, 9.25, { "stroke-width": 1.5, ...extra });
   const parts: Record<Mark, () => SVGElement[]> = {
-    ok: () => [circle("fill:var(--good)"), line("M6.5 11.3l3 3 6-6.3", "#fff", 2)],
+    ok: () => [circle("fill:var(--good)"), line("M6.5 11.3l3 3 6-6.3", "var(--surface)", 2)],
     todo: () => [ring("var(--muted)")],
     off: () => [ring("var(--border)")],
     later: () => [ring("var(--muted)", { "stroke-dasharray": "2.4 2.6" })],
@@ -255,7 +254,7 @@ function render() {
     h("div", { class: "su-list" }, ...list.map((y) => h("div", { class: "su-row" }, icon(y.mark), h("b", {}, y.name), h("span", {}, y.status)))),
     h("div", { class: "su-nav" },
       h("span", { class: "su-count" }, `${needed.filter((y) => y.mark === "ok").length} of ${needed.length} needed steps done`),
-      h("span", {}, back, h("button", { type: "button", class: "primary", disabled: !ready, onclick: () => onDone() }, "Open TodoHub"))),
+      h("span", {}, back, h("button", { type: "button", class: "primary", disabled: !ready, onclick: () => location.reload() }, "Open TodoHub"))),
   ];
   root.replaceChildren(h("div", { class: "su-page" },
     h("div", { class: "su-top" }, h("img", { src: "logo.svg", alt: "" }),

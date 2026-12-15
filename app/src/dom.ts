@@ -33,6 +33,10 @@ export function svg(tag: string, attrs: Record<string, string | number> = {}, ..
   return el;
 }
 
+export function listWords(parts: string[]): string {
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
 export function link(text: string, url: string | null, cls = "link"): HTMLElement {
   if (!url) return h("span", { class: cls }, text);
   return h("a", { class: cls, href: url, onclick: (e: Event) => { e.preventDefault(); void openUrl(url); } }, text);
