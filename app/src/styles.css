@@ -1666,7 +1666,7 @@ details.more[open] > summary { margin-bottom: 10px; }
 .ll-item.child { margin-left: calc(var(--depth, 1) * 24px); }
 /* The count of a row's open sub-issues, at the title line's end: the meta line keeps the row's width. */
 .ll-item.has-fold { position: relative; }
-.ll-item.has-fold .tl-title { padding-right: 40px; }
+.ll-item.has-fold .tl-title { padding-right: 48px; }
 .sub-fold { position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 7px;
   border: 0; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 12px; line-height: 17px;
   font-variant-numeric: tabular-nums; cursor: pointer; }

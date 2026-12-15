@@ -17,7 +17,7 @@ import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, group
 import type { Category } from "./avatars";
 import { closedType, dueLabel, isInOwnProject, isoDay, isOpen, localToday, when } from "./issues";
 import { backFromSub, backLine, detailBody, details, keepSub, loadDetail, PANE_KEYS, paneKey, paneView, postToUndoIn, rebuildKeepingPane,
-  setDescription, setupPane, subIsOpen, titleField } from "./pane";
+  isSubOpen, setDescription, setupPane, titleField } from "./pane";
 import { closeStart, dismissStart, forgetStart, isStartOpen, reviewTargets, setupStart, startItems, startPopover } from "./start";
 import { renderMarkdown } from "./markdown";
 import { installUpdate, RELEASES_URL, update, watchForUpdates } from "./update";
@@ -28,7 +28,7 @@ import type { Moon } from "./moons";
 import type { Box as SkyBox, SkyDay } from "./sky";
 
 applyTheme();
-import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Milestone, Run, Source, Star, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
+import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Milestone, Run, Source, Star, SubIssue, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
 
 type Tab = "inbox" | "today" | "client" | "dev" | "calendar" | "pulls" | "insights" | "settings";
 
@@ -642,7 +642,8 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
 function confirmDelete(i: Issue) {
   // The pane's list from Linear: every open sub-issue, not only yours.
   const preview = details.get(i.id)?.issue;
-  const subs = preview?.sub_issues.filter(isOpen).length ?? 0;
+  const open = (list: SubIssue[]): number => list.reduce((n, s) => n + Number(isOpen(s)) + open(s.sub_issues), 0);
+  const subs = preview ? open(preview.sub_issues) : 0;
   const note = !preview ? "Its sub-issues haven't loaded here; check them in Linear afterwards."
     : subs ? `It has ${subs} open sub-issue${subs === 1 ? "" : "s"}; check ${subs === 1 ? "it" : "them"} in Linear afterwards.` : "";
   const go = h("button", { class: "primary danger", onclick: () => { close(); void deleteIssue(i); } }, "Delete");
@@ -657,15 +658,18 @@ function confirmDelete(i: Issue) {
 
 async function deleteIssue(i: Issue) {
   try {
+    const listed = state.issues.some((x) => x.id === i.id);      // yours and open: not a teammate's sub-issue
     const { today_position } = await api.deleteIssue(i.id);
     state.issues = state.issues.filter((x) => x.id !== i.id);
     state.today = state.today.filter((t) => t.issue_id !== i.id);
     details.delete(i.id);
     keepSub(null, i.id);
+    if (i.parent) loadDetail(i.parent.id, true);       // its parent's pane lists it
     state.briefAt = 0;                 // the plan and wrap-up shouldn't count it any more
     offerUndo(`${i.identifier} deleted (in Linear's trash)`, `${i.identifier} restored`, async () => {
       const back = await api.restoreIssue(i.id, today_position);
-      state.issues = [back, ...state.issues.filter((x) => x.id !== i.id)];
+      if (listed) state.issues = [back, ...state.issues.filter((x) => x.id !== i.id)];
+      if (i.parent) loadDetail(i.parent.id, true);
       state.today = (await api.today()).items;
       state.briefAt = 0;
     });
@@ -2021,17 +2025,24 @@ function foldButton(i: Issue, under: number): HTMLElement {
 /** Hide or show the rows under ``id``. A selected row that gets hidden hands the selection to ``id``. */
 function toggleFold(id: string) {
   const kind = state.tab as "client" | "dev";
-  if (state.folded.delete(id)) savePref(FOLDED, [...state.folded].join(" "));
-  else {
+  if (!state.folded.delete(id)) {
     state.folded.add(id);
-    // Only rows in the list stay remembered.
-    savePref(FOLDED, [...state.folded].filter((x) => state.issues.some((i) => i.id === x)).join(" "));
-    const find = (x: string) => state.issues.find((i) => i.id === x);
-    for (let p = find(state.listSel[kind] ?? "")?.parent; p; p = find(p.id)?.parent) {
-      if (p.id === id) { state.listSel[kind] = id; break; }
-    }
+    if (parentsOf(state.listSel[kind] ?? "").includes(id)) state.listSel[kind] = id;
   }
+  saveFolded();
   render();
+}
+
+/** Remember the folded rows that are still in your list. */
+function saveFolded() {
+  savePref(FOLDED, [...state.folded].filter((x) => state.issues.some((i) => i.id === x)).join(" "));
+}
+
+/** The ids of ``id``'s parent, its parent's parent and so on, as far as your list holds them. */
+function parentsOf(id: string): string[] {
+  const ids: string[] = [];
+  for (let i = state.issues.find((x) => x.id === id); i?.parent; i = state.issues.find((x) => x.id === i!.parent!.id)) ids.push(i.parent.id);
+  return ids;
 }
 
 /** → shows the selected row's sub-issues, ← hides them, or on a sub-issue selects its parent row. */
@@ -3414,7 +3425,7 @@ function todayStage(ctx: TodayCtx): HTMLElement {
   const { issue: sub, back } = paneView(i);
   if (back) {
     return h("article", { class: "td-st", "aria-label": sub.identifier },
-      backLine(back), stageTop(sub, ""), titleField(sub, "h2"), ...stageBody(sub, false));
+      backLine(back), stageTop(sub, ""), titleField(sub, "h2"), ...stageBody(sub, state.today.some((t) => t.issue_id === sub.id)));
   }
   const body = ctx.off.includes(i) ? offStage(i, ctx) : ctx.moment === "wrapup" ? wrapStage(i, ctx) : focusStage(i, ctx);
   return h("article", { class: "td-st", "aria-label": i.identifier }, ...body);
@@ -3533,7 +3544,7 @@ function todayKey(e: KeyboardEvent): boolean {
   }
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
     const ctx = todayCtx(b);
-    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel) && !subIsOpen()) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
+    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel) && !isSubOpen()) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
     return false;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -3925,6 +3936,9 @@ function goTab(id: Tab, highlight: string[] = []) {
   if ((id === "client" || id === "dev") && highlight.length) {
     const first = state.issues.find((i) => i.list === id && state.highlight.has(i.identifier));
     if (first) state.listSel[id] = first.id;
+    // A folded parent would hide them.
+    for (const i of state.issues) if (state.highlight.has(i.identifier)) parentsOf(i.id).forEach((p) => state.folded.delete(p));
+    saveFolded();
   }
   render();
   // Not smooth: the pane's load re-renders the page, and render() keeps the scroll it finds, which stops a smooth one.
@@ -4633,7 +4647,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (issueList && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")
-      && foldKey(e.key === "ArrowRight")) {
+      && !target.closest(".tl-pane") && foldKey(e.key === "ArrowRight")) {
     e.preventDefault();
     return;
   }

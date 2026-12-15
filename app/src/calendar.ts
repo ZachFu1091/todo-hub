@@ -8,7 +8,7 @@ import type { Issue } from "./api";
 import { taskAvatar } from "./avatars";
 import { h, loadPref, pageHead, savePref, svg } from "./dom";
 import { isoDay, localToday } from "./issues";
-import { subIsOpen } from "./pane";
+import { isSubOpen } from "./pane";
 import { currentSides } from "./settings";
 
 export interface CalendarCtx {
@@ -537,7 +537,7 @@ export function calendarKey(e: KeyboardEvent): boolean {
   // An open status or priority menu in the pane takes the digits.
   const menu = !!document.querySelector("details.pill-menu[open]");
   // They move the selected issue's date: not while one of its sub-issues is open in the pane.
-  if (["[", "]", "{", "}"].includes(e.key) && subIsOpen()) return false;
+  if (["[", "]", "{", "}"].includes(e.key) && isSubOpen()) return false;
   switch (e.key) {
     case "j": case "ArrowDown": step(1); break;
     case "k": case "ArrowUp": step(-1); break;
@@ -558,7 +558,7 @@ export function calendarKey(e: KeyboardEvent): boolean {
       openIssue(id);
       break;
     }
-    case "Escape": if (!st.pop || document.querySelector("details[open]")) return false; st.pop = null; ctx.render(); break;
+    case "Escape": if (!st.pop || document.querySelector("details[open]") || isSubOpen()) return false; st.pop = null; ctx.render(); break;
     default: return false;
   }
   e.preventDefault();
