@@ -2070,9 +2070,19 @@ function stepList(delta: number) {
 }
 
 // ---- today ----------------------------------------------------------------------------------
+/** ``ids``, plus your open sub-issues (every level) of each issue that ``ids`` newly puts on Today. */
+function withSubIssues(ids: string[]): string[] {
+  const was = new Set(state.today.map((t) => t.issue_id));
+  const { kids } = forest(state.issues.filter(isOpen));
+  const out = new Set(ids);
+  const add = (id: string) => { for (const k of kids.get(id) ?? []) { out.add(k.id); add(k.id); } };
+  for (const id of ids) if (!was.has(id)) add(id);
+  return [...out];
+}
+
 async function saveToday(ids: string[]) {
   try {
-    state.today = (await api.setToday(ids)).items;
+    state.today = (await api.setToday(withSubIssues(ids))).items;
   } catch (e) {
     fail(e);
   }
@@ -2282,7 +2292,7 @@ async function blockFirst(i: Issue, btn: HTMLButtonElement, minutes: number, sta
   btn.textContent = "Blocking…";
   try {
     if (!state.today.some((t) => t.issue_id === i.id)) {
-      state.today = (await api.setToday([...state.today.map((t) => t.issue_id), i.id])).items;
+      state.today = (await api.setToday(withSubIssues([...state.today.map((t) => t.issue_id), i.id]))).items;
     }
     state.today = (await api.block(i.id, start, minutes)).items;
     toast(`Blocked ${fmtMinutes(minutes)} at ${clock(start)} on your calendar`);
@@ -2568,7 +2578,7 @@ interface TodayCtx {
   moment: Moment;
   list: Issue[];                          // on Today: open, and at wrap-up also the ones done today
   off: Issue[];                           // through the day: Claude's picks and late issues not on Today
-  sections: { side: "client" | "dev"; rows: Issue[] }[];
+  sections: { side: "client" | "dev"; rows: Issue[]; depth: Map<string, number> }[];   // a sub-issue under its parent
   order: Issue[];                         // j / k order: the sections, then the open "not on Today" fold
   sel: Issue | null;
 }
@@ -2599,16 +2609,18 @@ function urgency(i: Issue, b: Brief): number {
   return i.due_date ? 3 : 4;
 }
 
-/** Client and Dev, each in attention order; the side holding the most urgent item comes first,
- *  then the side that's behind its balance target. */
+/** Client and Dev, each in attention order, with a sub-issue under its parent; the side holding the
+ *  most urgent item comes first, then the side that's behind its balance target. */
 function todaySections(list: Issue[], b: Brief): TodayCtx["sections"] {
   const pos = new Map(state.today.map((t) => [t.issue_id, t.position]));
-  const sides = (["client", "dev"] as const).map((side) => ({
-    side,
-    rows: list.filter((i) => i.list === side)
-      .sort((x, y) => urgency(x, b) - urgency(y, b) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0)),
-  }));
-  const top = (s: { rows: Issue[] }) => (s.rows.length ? urgency(s.rows[0], b) : 9);
+  const sides = (["client", "dev"] as const).map((side) => {
+    const { top, kids } = forest(list.filter((i) => i.list === side));
+    // A parent sorts by its most urgent sub-issue, so a late sub-issue does not sink under it.
+    const rank = (i: Issue): number => Math.min(urgency(i, b), ...(kids.get(i.id) ?? []).map(rank));
+    const rows = flatten(top, kids, (x, y) => rank(x) - rank(y) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0), new Set());
+    return { side, rows: rows.map((r) => r.item), depth: new Map(rows.map((r) => [r.item.id, r.depth])) };
+  });
+  const top = (s: { rows: Issue[] }) => Math.min(9, ...s.rows.map((i) => urgency(i, b)));
   const behind = behindSide()?.side;
   return sides.sort((x, y) => top(x) - top(y) || (x.side === behind ? -1 : y.side === behind ? 1 : 0));
 }
@@ -3183,13 +3195,14 @@ function rowMeta(i: Issue, ctx: TodayCtx): Child[] {
   return bits.flatMap((x, n) => (n ? [" · ", x] : [x]));
 }
 
-function todayRow(i: Issue, ctx: TodayCtx): HTMLElement {
+function todayRow(i: Issue, ctx: TodayCtx, depth = 0): HTMLElement {
   const decided = ctx.moment === "wrapup" && isDecided(i, ctx.b);
   const on = ctx.sel?.id === i.id;
   // Client's row (.tl-item); a decided row drops its priority edge.
   const edge = !decided && (i.priority === 1 || i.priority === 2) ? ` prio-${i.priority}` : "";
   return h("button", {
-    class: `tl-item td-row${on ? " sel" : ""}${edge}${decided ? " dec" : ""}`,
+    class: `tl-item td-row${on ? " sel" : ""}${edge}${decided ? " dec" : ""}${depth ? " child" : ""}`,
+    style: depth > 1 ? `--depth: ${depth}` : undefined,
     "aria-current": String(on), "data-id": i.id,
     onclick: () => selectToday(i.id),
   },
@@ -3220,7 +3233,7 @@ function todaySection(s: TodayCtx["sections"][number], ctx: TodayCtx): HTMLEleme
         onclick: () => { state.balanceOpen = !state.balanceOpen; render(); } },
         `Behind the ${pct(behind.target)} target this week, so lean ${s.side === "client" ? "client" : "internal"}${ctx.moment === "wrapup" ? " tomorrow" : ""}.`),
       state.balanceOpen ? balancePopover(behind, w, ctx.b.waiting_state) : "") : "",
-    ...s.rows.map((i) => todayRow(i, ctx)));
+    ...s.rows.map((i) => todayRow(i, ctx, s.depth.get(i.id))));
 }
 
 function todayQueue(ctx: TodayCtx): HTMLElement {
@@ -3510,9 +3523,11 @@ async function copyDraft(i: Issue, text: string, decides: boolean) {
 async function addToToday(i: Issue) {
   const before = state.today.map((t) => t.issue_id);
   try {
-    state.today = (await api.setToday([...before, i.id])).items;
+    const ids = withSubIssues([...before, i.id]);
+    state.today = (await api.setToday(ids)).items;
     state.todaySel = i.id;
-    offerUndo(`${i.identifier} added to Today`, `${i.identifier} is off Today again`, async () => {
+    const subs = ids.length - before.length - 1;
+    offerUndo(`${i.identifier}${subs ? ` and ${plural(subs, "sub-issue")}` : ""} added to Today`, `${i.identifier} is off Today again`, async () => {
       state.today = (await api.setToday(before)).items;
     });
   } catch (e) {

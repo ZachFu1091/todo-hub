@@ -399,6 +399,18 @@ def test_for_today_puts_the_new_issue_on_today_and_undo_takes_it_off(env):
     assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1"]
 
 
+def test_for_today_puts_the_subtasks_on_today_too_and_undo_takes_them_off(env):
+    client, db, fake, _ = env
+    client.put("/api/today", json={"issue_ids": ["id-ENG-1"]})
+    cid = seed(db, subtasks=[{"title": "Pull the list"}, {"title": "Send to Sam"}])
+    body = client.post(f"/api/candidates/{cid}/approve", json={"for_today": True}).json()
+    added = [body["issue"]["id"], *(s["id"] for s in body["subtasks"])]
+    assert len(added) == 3
+    assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1", *added]
+    assert client.post(f"/api/candidates/{cid}/undo").status_code == 200
+    assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1"]
+
+
 def test_for_today_leaves_a_full_today_alone(env):
     client, db, fake, _ = env
     full = [f"id-ENG-{n}" for n in range(1, 31)]

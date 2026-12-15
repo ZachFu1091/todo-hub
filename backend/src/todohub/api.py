@@ -992,6 +992,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                     created.append(shape_issue(child, settings))
                     undo["issues"].append(child["id"])
                     db.set_undo(cid, undo)
+                    if edit.for_today:
+                        add_to_today(child["id"], warnings)
                 except LinearError as exc:
                     warnings.append(f"Subtask not created ({sub['title']}): {exc}")
         finally:
@@ -1127,6 +1129,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                             created.append(shape_issue(child, settings))
                             undo["issues"].append(child["id"])
                             db.set_undo(cid, undo)
+                            if body.for_today:
+                                add_to_today(child["id"], warnings)
                         except LinearError as exc:
                             warnings.append(f"Subtask not created ({sub['title']}): {exc}")
         finally:
@@ -1304,6 +1308,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                         warnings.append(f"A link on {c['linear_identifier']} wasn't removed: {exc}")
                     record["attachments"].remove(attachment_id)
                     db.set_undo(cid, record)
+                created = list(record.get("issues", []))
                 while record.get("issues"):          # subtasks first, then the parent
                     client.delete_issue(record["issues"][-1])
                     record["issues"].pop()
@@ -1320,9 +1325,11 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                 raise HTTPException(502, f"Couldn't undo in Linear: {exc}. Try again.")
             finally:
                 client.close()
-            if record.get("today"):          # the Today list that approve put the issue on
-                day, issue_id = record["today"]["day"], record["today"]["issue_id"]
-                db.set_today(day, [i["issue_id"] for i in db.get_today(day) if i["issue_id"] != issue_id])
+            # Off Today: the issue approve put there, and the issues undo deleted (its subtasks too).
+            off = set(created) | ({record["today"]["issue_id"]} if record.get("today") else set())
+            day = record["today"]["day"] if record.get("today") else today_str()
+            if off:
+                db.set_today(day, [i["issue_id"] for i in db.get_today(day) if i["issue_id"] not in off])
             db.set_undo(cid, None)
         return {"candidate": db.decide(cid, "pending"), "warnings": warnings, "kept_label": kept_label}
 
