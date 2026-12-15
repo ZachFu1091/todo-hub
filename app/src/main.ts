@@ -2073,20 +2073,25 @@ function stepList(delta: number) {
 // ---- today ----------------------------------------------------------------------------------
 const TODAY_MAX = 30;      // the backend's limit
 
+/** Your open sub-issues of an issue, every level. */
+function subIssueIds(id: string): string[] {
+  const { kids } = forest(state.issues.filter(isOpen));
+  const walk = (x: string): string[] => (kids.get(x) ?? []).flatMap((k) => [k.id, ...walk(k.id)]);
+  return walk(id);
+}
+
 /** ``ids``, plus your open sub-issues (every level) of each issue that ``ids`` newly puts on Today, as
  *  many as fit. One that you unchecked on the cover stays off. */
 function withSubIssues(ids: string[], unchecked = new Set<string>()): string[] {
   const was = new Set(state.today.map((t) => t.issue_id));
-  const { kids } = forest(state.issues.filter(isOpen));
   const out = new Set(ids);
   let left = 0;
-  const add = (id: string) => {
-    for (const k of kids.get(id) ?? []) {
-      if (!out.has(k.id) && !unchecked.has(k.id)) { if (out.size < TODAY_MAX) out.add(k.id); else left++; }
-      add(k.id);
+  for (const id of ids.filter((x) => !was.has(x))) {
+    for (const sub of subIssueIds(id)) {
+      if (out.has(sub) || unchecked.has(sub)) continue;
+      if (out.size < TODAY_MAX) out.add(sub); else left++;
     }
-  };
-  for (const id of ids) if (!was.has(id)) add(id);
+  }
   if (left) toast(`Today is full (${TODAY_MAX} issues), so ${plural(left, "sub-issue")} stayed off it`);
   return [...out];
 }
@@ -2100,9 +2105,11 @@ async function saveToday(ids: string[], unchecked?: Set<string>) {
   render();
 }
 
+/** Star or un-star: an issue that comes off Today takes its sub-issues with it. */
 function toggleToday(issueId: string) {
   const ids = state.today.map((t) => t.issue_id);
-  void saveToday(ids.includes(issueId) ? ids.filter((x) => x !== issueId) : [...ids, issueId]);
+  const off = new Set([issueId, ...subIssueIds(issueId)]);
+  void saveToday(ids.includes(issueId) ? ids.filter((x) => !off.has(x)) : [...ids, issueId]);
 }
 
 function nextHalfHour(): string {
@@ -3501,13 +3508,15 @@ async function moveToTomorrow(i: Issue, keepOnToday: boolean) {
   const b = state.brief;
   if (!b) return;
   const before = state.today.map((t) => t.issue_id);
-  const had = b.next_today.includes(i.id);
+  const moving = [i.id, ...subIssueIds(i.id).filter((id) => before.includes(id))];     // its sub-issues on Today go with it
+  const fresh = moving.filter((id) => !b.next_today.includes(id));
   selectAfter(i, todayCtx(b));
   try {
-    setNextToday(await api.carryOver([i.id]));
-    if (!keepOnToday) state.today = (await api.setToday(before.filter((x) => x !== i.id))).items;
-    offerUndo(`${i.identifier} moved to ${weekday(b.next_day)}'s Today list`, `${i.identifier} is back`, async () => {
-      if (!had) setNextToday(await api.uncarry([i.id]));
+    setNextToday(await api.carryOver(moving));
+    if (!keepOnToday) state.today = (await api.setToday(before.filter((x) => !moving.includes(x)))).items;
+    const what = `${i.identifier}${moving.length > 1 ? ` and ${plural(moving.length - 1, "sub-issue")}` : ""}`;
+    offerUndo(`${what} moved to ${weekday(b.next_day)}'s Today list`, `${what} ${moving.length > 1 ? "are" : "is"} back`, async () => {
+      if (fresh.length) setNextToday(await api.uncarry(fresh));
       if (!keepOnToday) state.today = (await api.setToday(before)).items;
       state.todaySel = i.id;
     });
