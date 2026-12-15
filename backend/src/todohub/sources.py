@@ -48,6 +48,18 @@ def gh_json(settings: Settings, args: list[str], env: dict | None = None):
         raise SourceError("gh returned something that isn't JSON.")
 
 
+def gh_state(settings: Settings) -> str:
+    """"ok" when gh has a stored sign-in, "signed_out" when it has none, "missing" when it does not run.
+    ``gh auth token`` does not check the sign-in with GitHub; its output (the token) goes nowhere."""
+    from .sweep import _env          # sweep imports this module
+    try:
+        proc = subprocess.run([settings.gh_path, "auth", "token"], env=_env(), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return "missing"
+    return "ok" if proc.returncode == 0 else "signed_out"
+
+
 def github_review_requests(settings: Settings, env: dict | None = None) -> list[dict]:
     return gh_json(settings, ["search", "prs", "--review-requested=@me", "--state=open",
                               "--json", "number,title,url,repository,author,updatedAt", "--limit", "50"], env) or []

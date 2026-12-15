@@ -311,6 +311,20 @@ export interface LinearSettings {
   due_today: boolean;             // a task with no date is due the day it is approved; off, it has none
 }
 
+/** What the first-run setup checks (GET /api/setup). */
+export interface SetupState {
+  linear: { state: "ok" | "missing" | "refused" | "unreachable"; viewer_name: string | null; error: string | null };
+  team_key: string;                  // "" until a team is chosen
+  claude_code: { path: string | null; signed_in: boolean; email: string | null; org: string | null };
+  claude_desktop: boolean;
+  gh: { needed: boolean; state: "ok" | "signed_out" | "missing" | null };   // null when Dev tools are off
+}
+
+/** The setup shows in place of the app: no working Linear key, or no team. Linear being down is not a reason. */
+export function needsSetup(s: SetupState): boolean {
+  return s.linear.state === "missing" || s.linear.state === "refused" || !s.team_key;
+}
+
 export interface SourceStatus {
   source: Source;
   ok: boolean;
@@ -799,6 +813,9 @@ export const api = {
   setLinear: (change: Partial<LinearSettings>) => call<AppSettings>("PUT", "/api/settings/linear", change),
   /** The Linear teams you can see; it works when the saved team is gone. */
   teams: () => call<Team[]>("GET", "/api/teams"),
+  setup: () => call<SetupState>("GET", "/api/setup"),
+  saveLinearKey: (key: string) => call<SetupState>("PUT", "/api/setup/linear-key", { key }),
+  claudeLogin: () => call<{ ok: boolean }>("POST", "/api/setup/claude-login"),
   setPrompt: (kind: "code" | "review" | "chat", prompt: string) =>
     call<AppSettings>("PUT", `/api/settings/prompts/${kind}`, { prompt }),
   setSourcePrompt: (key: string, prompt: string) =>

@@ -1,4 +1,8 @@
 import json
+import os
+import subprocess
+
+import pytest
 
 from todohub import cli
 from todohub.config import load_settings
@@ -88,3 +92,24 @@ def test_check_warns_about_each_status_setting_linear_lacks(tmp_home, monkeypatc
         "! 'Pending' (linear.done_state) isn't a completed status, so Mark done, ticks and closes use the team's "
         "first completed status.",
     ]
+
+
+@pytest.mark.parametrize("code, state", [(0, "ok"), (1, "signed_out"), (None, "missing"), ("timeout", "missing")])
+def test_gh_state(monkeypatch, code, state):
+    from todohub import sources
+
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    settings = load_settings()
+
+    def run(args, **kw):
+        assert args == [settings.gh_path, "auth", "token"]
+        assert os.path.expanduser("~/.local/bin") in kw["env"]["PATH"]
+        assert kw["stdout"] == subprocess.DEVNULL
+        if code is None:
+            raise FileNotFoundError(args[0])
+        if code == "timeout":
+            raise subprocess.TimeoutExpired(args, 10)
+        return subprocess.CompletedProcess(args, code)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert sources.gh_state(settings) == state
