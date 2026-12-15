@@ -61,9 +61,9 @@ export function paneView(root: Issue): { issue: Issue; back: Issue | null } {
   return { issue: fresh(trail.at(-1)!), back: trail.length > 1 ? fresh(trail.at(-2)!) : root };
 }
 
-/** A sub-issue is open in the reading pane: the page's keys for its parent must wait. */
+/** A sub-issue is open in the pane on screen: the page's keys for its parent must wait. */
 export function subIsOpen(): boolean {
-  return !!opened?.trail.length;
+  return !!document.querySelector(".pane-back");
 }
 
 function openSub(from: IssuePreview, path: SubIssue[]) {
@@ -77,7 +77,7 @@ function openSub(from: IssuePreview, path: SubIssue[]) {
 
 /** Back to the issue the pane showed before (esc). False when no sub-issue is open. */
 export function backFromSub(): boolean {
-  if (!opened?.trail.length) return false;
+  if (!opened?.trail.length || !subIsOpen()) return false;
   const left = opened.trail.pop()!;
   loadDetail(opened.trail.at(-1)?.id ?? opened.root, true);      // the statuses in its tree may have changed
   ctx.render();

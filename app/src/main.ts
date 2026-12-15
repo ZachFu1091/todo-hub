@@ -2006,7 +2006,6 @@ function headSummary(bits: (string | Node)[]): HTMLElement {
   return sum;
 }
 
-/** ↑/↓ (or j/k) in Client and Dev. */
 /** The count of your open sub-issues under a row; a click (or → and ←) shows or hides them. */
 function foldButton(i: Issue, under: number): HTMLElement {
   const shown = !state.folded.has(i.id);
@@ -2049,6 +2048,7 @@ function foldKey(show: boolean): boolean {
   return true;
 }
 
+/** ↑/↓ (or j/k) in Client and Dev. */
 function stepList(delta: number) {
   const kind = state.tab as "client" | "dev";
   if (!listOrder.ids.length) return;
@@ -4623,10 +4623,6 @@ document.addEventListener("keydown", (e) => {
     moveFocus(e.key === "ArrowUp" ? -1 : 1);
     return;
   }
-  if (e.key === "Escape" && !e.metaKey && !document.querySelector(".overlay, details.drop-menu[open]") && backFromSub()) {
-    e.preventDefault();
-    return;
-  }
   if (state.tab === "today" && !document.querySelector(".overlay") && todayKey(e)) return;
   if (state.tab === "pulls" && !document.querySelector(".overlay") && pullsKey(e)) return;
   if (state.tab === "calendar" && !document.querySelector(".overlay") && calendarKey(e)) return;
@@ -4664,6 +4660,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && document.querySelector("details.drop-menu[open]")) { closeMenus(); return; }
+  if (e.key === "Escape" && backFromSub()) { e.preventDefault(); return; }
 
   // Only act on a card you can see (a filter may have hidden the focused one).
   const c = focusedCard() ? focusedCandidate() : undefined;

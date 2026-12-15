@@ -188,7 +188,7 @@ function picks(i: Issue): HTMLElement {
 
 function paneFor(i: Issue): HTMLElement {
   const pane = ctx.pane(i);
-  if (!subIsOpen()) pane.querySelector(".tl-fields")?.after(picks(i));      // the quick dates move the selected issue
+  if (!pane.querySelector(".pane-back")) pane.querySelector(".tl-fields")?.after(picks(i));      // the quick dates move the selected issue
   return pane;
 }
 
