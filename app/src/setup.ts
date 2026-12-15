@@ -211,7 +211,7 @@ function icon(mark: Mark): SVGElement {
   const parts: Record<Mark, () => SVGElement[]> = {
     ok: () => [circle("fill:var(--good)"), line("M6.5 11.3l3 3 6-6.3", "var(--surface)", 2)],
     todo: () => [ring("var(--muted)")],
-    off: () => [ring("var(--border)")],
+    off: () => [ring("var(--muted)", { opacity: 0.5 })],
     later: () => [ring("var(--muted)", { "stroke-dasharray": "2.4 2.6" })],
     fix: () => [circle("fill:var(--warn-bg);stroke:var(--warn-ink)"), line("M11 6.2v6", "var(--warn-ink)", 2),
       circle("fill:var(--warn-ink)", 1.2, { cy: 15.6 })],
