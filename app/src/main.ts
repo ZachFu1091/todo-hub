@@ -2,6 +2,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, ApiError, isOff, needsSetup, waitForBackend } from "./api";
 import { copyText, h, link, listWords, loadPref, modal, pageHead, savePref, svg } from "./dom";
 import type { Child } from "./dom";
+import { closePicker, picker } from "./picker";
+import { flatten, forest } from "./subtree";
 import { insightsView, invalidateInsights, showSweepHistory } from "./insights";
 import { loadPulls, pullsCount, pullsKey, pullsView, setupPulls } from "./pulls";
 import { inTauri, notifyOnce, notifySweep, onDesktopEvent, setTrayCount, startTab } from "./desktop";
@@ -15,7 +17,8 @@ import { lockIcon, membersText } from "./teams";
 import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, groupMark, taskAvatar } from "./avatars";
 import type { Category } from "./avatars";
 import { closedType, dueLabel, isInOwnProject, isoDay, isOpen, localToday, when } from "./issues";
-import { detailBody, details, loadDetail, paneKey, postToUndoIn, rebuildKeepingPane, setDescription, setupPane, titleField } from "./pane";
+import { backFromSub, backLine, detailBody, details, keepSub, loadDetail, PANE_KEYS, paneKey, paneView, postToUndoIn, rebuildKeepingPane,
+  isSubOpen, setDescription, setupPane, titleField } from "./pane";
 import { closeStart, dismissStart, forgetStart, isStartOpen, reviewTargets, setupStart, startItems, startPopover } from "./start";
 import { renderMarkdown } from "./markdown";
 import { installUpdate, RELEASES_URL, update, watchForUpdates } from "./update";
@@ -26,7 +29,7 @@ import type { Moon } from "./moons";
 import type { Box as SkyBox, SkyDay } from "./sky";
 
 applyTheme();
-import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Milestone, Run, Source, Star, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
+import type { AgendaEvent, ApproveIn, CardTeam, Teammate, BalanceStats, Brief, Candidate, Checkin, DecidedItem, Handled, SourceOverview, Slip, Slips, CandidateEdit, DropReason, Issue, MuteKey, MuteRule, IssueEdit, IssuePreview, Meta, Milestone, Run, Source, Star, SubIssue, Subtask, Today, TodayItem, TodayStats, Yesterday } from "./api";
 
 type Tab = "inbox" | "today" | "client" | "dev" | "calendar" | "pulls" | "insights" | "settings";
 
@@ -51,6 +54,8 @@ const SCHEDULE_HOURS = [8, 10, 12, 14, 16];     // until the settings load
 const KIND_NAME: Record<string, string | undefined> = {
   waiting: "Waiting on", close: "Looks done", comment: "Issue update",
 };
+
+const FOLDED = "todohub.folded";        // the rows whose sub-issues are hidden in Client and Internal: "<id> <id>"
 
 const state = {
   tab: "inbox" as Tab,
@@ -109,6 +114,7 @@ const state = {
   allProjects: false,                 // sidebar: list every Dev project, not just the first few
   pickedClient: null as string | null, // the client (Client tab) or project (Internal tab) the sidebar filtered to
   pickedProject: null as string | null, // a project from the sidebar: its Client and Internal issues together
+  folded: new Set((loadPref(FOLDED) ?? "").split(" ").filter(Boolean)),   // rows whose sub-issues are hidden
 };
 
 /** "board" is the old name for the by-status layout. */
@@ -298,7 +304,7 @@ function sourceAlerts() {
 
 function editing(): boolean {
   const a = document.activeElement;
-  return !!a && a.closest("main") !== null && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName);
+  return !!a && a.closest("main, .pick-menu") !== null && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName);
 }
 
 /** ``meta``: "keep" uses what's loaded; "reload" asks the backend again (its copy is at most
@@ -586,11 +592,13 @@ function editIssue(issue: IssuePreview, change: IssueEdit, rerender?: boolean): 
 function editIssue(issue: Issue, change: Omit<IssueEdit, "description">, rerender?: boolean): Promise<boolean>;
 async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerender = true): Promise<boolean> {
   try {
+    const listed = state.issues.some((i) => i.id === issue.id);      // yours and open: not a teammate's sub-issue
     const updated = await api.editIssue(issue.id, change);
     const status = state.meta?.states.find((s) => s.id === updated.state.id);
     const closed = closedType(status?.type ?? updated.state.type);
     state.issues = closed ? state.issues.filter((i) => i.id !== issue.id)
       : state.issues.map((i) => (i.id === issue.id ? updated : i));
+    keepSub(updated);
     if (change.description !== undefined) setDescription(issue.id, change.description);
     // The reverse change: put back whatever this edit replaced.
     const before: IssueEdit = {};
@@ -615,7 +623,8 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
       const restored = await api.editIssue(issue.id, before);
       state.issues = state.issues.some((i) => i.id === issue.id)
         ? state.issues.map((i) => (i.id === issue.id ? restored : i))
-        : [restored, ...state.issues];
+        : listed ? [restored, ...state.issues] : state.issues;
+      keepSub(restored);
       if (before.description !== undefined) setDescription(issue.id, before.description);
       if ("milestone" in before && restored.milestone !== before.milestone)
         return `${issue.identifier} has no milestone: ${before.milestone} is not in the list from Linear now`;
@@ -634,7 +643,8 @@ async function editIssue(issue: Issue | IssuePreview, change: IssueEdit, rerende
 function confirmDelete(i: Issue) {
   // The pane's list from Linear: every open sub-issue, not only yours.
   const preview = details.get(i.id)?.issue;
-  const subs = preview?.sub_issues.filter(isOpen).length ?? 0;
+  const open = (list: SubIssue[]): number => list.reduce((n, s) => n + Number(isOpen(s)) + open(s.sub_issues), 0);
+  const subs = preview ? open(preview.sub_issues) : 0;
   const note = !preview ? "Its sub-issues haven't loaded here; check them in Linear afterwards."
     : subs ? `It has ${subs} open sub-issue${subs === 1 ? "" : "s"}; check ${subs === 1 ? "it" : "them"} in Linear afterwards.` : "";
   const go = h("button", { class: "primary danger", onclick: () => { close(); void deleteIssue(i); } }, "Delete");
@@ -649,14 +659,18 @@ function confirmDelete(i: Issue) {
 
 async function deleteIssue(i: Issue) {
   try {
+    const listed = state.issues.some((x) => x.id === i.id);      // yours and open: not a teammate's sub-issue
     const { today_position } = await api.deleteIssue(i.id);
     state.issues = state.issues.filter((x) => x.id !== i.id);
     state.today = state.today.filter((t) => t.issue_id !== i.id);
     details.delete(i.id);
+    keepSub(null, i.id);
+    if (i.parent) loadDetail(i.parent.id, true);       // its parent's pane lists it
     state.briefAt = 0;                 // the plan and wrap-up shouldn't count it any more
     offerUndo(`${i.identifier} deleted (in Linear's trash)`, `${i.identifier} restored`, async () => {
       const back = await api.restoreIssue(i.id, today_position);
-      state.issues = [back, ...state.issues.filter((x) => x.id !== i.id)];
+      if (listed) state.issues = [back, ...state.issues.filter((x) => x.id !== i.id)];
+      if (i.parent) loadDetail(i.parent.id, true);
       state.today = (await api.today()).items;
       state.briefAt = 0;
     });
@@ -741,13 +755,6 @@ function priorityPill(value: number, onChange: (v: number) => void): HTMLElement
   return el;
 }
 
-/** An empty choice (no client, no project) stays quiet until hover or focus. */
-function quietSelect(el: HTMLSelectElement): HTMLSelectElement {
-  const sync = () => el.classList.toggle("quiet-empty", !el.value);
-  el.addEventListener("change", sync);
-  sync();
-  return el;
-}
 
 function statusPill(i: Issue, onChange: (stateId: string) => void): HTMLElement {
   // Every status the team has, as in Linear's menu; Canceled and Duplicate take the issue off the
@@ -764,36 +771,31 @@ function priorityTag(p: number): HTMLElement | "" {
 }
 
 
-/** The select's value for a candidate's proposed new client label (no label name has this character). */
+/** The client field's value for a candidate's proposed new client label (no label name has this character). */
 const NEW_CLIENT = "\u0001new";
 
-/** A printable key on a closed client or project select does nothing, so a page key (j, k…) cannot
+/** A printable key on a closed milestone or team select does nothing, so a page key (j, k…) cannot
  *  pick a value and save it. Space and the arrow keys still open the list. */
 function noTypeAhead(e: KeyboardEvent) {
   if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey) e.preventDefault();
 }
 
-/** An option group of names, or nothing when there are none. */
-function optGroup(label: string, names: string[], value: string | null): HTMLElement | "" {
-  return names.length ? h("optgroup", { label }, ...names.map((n) => h("option", { value: n, selected: n === value }, n))) : "";
-}
-
-/** Clients with open work first (the sidebar's order), then the other clients, then "Dev / internal"
- *  last, away from the first client. */
-function clientSelect(value: string | null, onChange: (v: string | null) => void, newName: string | null = null, focusKey?: string) {
-  // A label newer than the loaded list (or none loaded) still shows as the issue's client.
-  const known = state.meta?.client_labels ?? [];
-  const labels = value && value !== NEW_CLIENT && !known.includes(value) ? [value, ...known] : known;
-  const work = sidebarClients().map((c) => c.name).filter((n) => labels.includes(n));
-  return quietSelect(h(
-    "select",
-    { class: "client", title: value && value !== NEW_CLIENT ? `Client: ${value}` : "Client", "data-focus": focusKey,
-      onkeydown: noTypeAhead, onchange: (e: Event) => onChange((e.target as HTMLSelectElement).value || null) },
-    newName ? h("option", { value: NEW_CLIENT, selected: value === NEW_CLIENT }, `${newName} (new)`) : "",
-    optGroup("Open work", work, value),
-    optGroup(work.length ? "Other clients" : "Clients", labels.filter((l) => !work.includes(l)), value),
-    h("optgroup", { label: "No client" }, h("option", { value: "", selected: !value }, "Internal")),
-  ));
+/** Clients with open work first (the sidebar's order), then the other clients; "Internal" is pinned
+ *  under the list, away from the first client. ⇧L opens it. */
+function clientPicker(value: string | null, onChange: (v: string | null) => void, newName: string | null = null, focusKey?: string) {
+  return picker({
+    name: "Client", key: "⇧L", focusKey, value, onPick: onChange,
+    text: (v) => v === NEW_CLIENT ? `${newName} (new)` : v ?? "Internal",
+    groups: () => {
+      // A label newer than the loaded list (or none loaded) still shows as the issue's client.
+      const known = state.meta?.client_labels ?? [];
+      const labels = value && value !== NEW_CLIENT && !known.includes(value) ? [value, ...known] : known;
+      const work = sidebarClients().map((c) => c.name).filter((n) => labels.includes(n));
+      return [["New client label", newName ? [NEW_CLIENT] : []], ["Open work", work],
+        [work.length ? "Other clients" : "Clients", labels.filter((l) => !work.includes(l))]];
+    },
+    pinned: () => [null],
+  });
 }
 
 /** A candidate for a customer with no client label: approving creates the label first. */
@@ -804,53 +806,35 @@ function newClientBox(name: string, verb: string): HTMLElement {
     h("div", { class: "link-facts" }, `${verb} creates it in the client label group, where everyone in the workspace sees it.`));
 }
 
-/** The select's value for "New project…" (no project name has this character). */
-const NEW_PROJECT = "\u0001new";
-
 /** The client's own project, then projects with open work (the sidebar's order), then the other
- *  projects. A client issue never lists another client's own project; a Dev issue lists them last. */
-function projectSelect(value: string | null, client: string | null, onChange: (v: string | null) => void, focusKey?: string) {
-  // The list holds open projects only; an issue in a completed or canceled one still shows it.
-  const open = state.meta?.projects ?? [];
-  const clients = new Set(state.meta?.client_labels ?? []);
-  const own = client && open.includes(client) ? client : null;
-  const work = sidebarProjects().map((p) => p.name).filter((n) => open.includes(n) && n !== own && !(client && clients.has(n)));
-  const rest = open.filter((p) => p !== own && !work.includes(p) && !clients.has(p));
-  const clientProjects = client ? [] : open.filter((p) => clients.has(p) && !work.includes(p));
-  const extra = value && ![own, ...work, ...rest, ...clientProjects].includes(value) ? value : null;
-  const title = (v: string | null) => v ? `Project: ${v}` : "Project";
-  let current = value;      // an Inbox card keeps a pick in its draft without a re-render
-  return quietSelect(h(
-    "select",
-    {
-      class: "project", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
-      onchange: (e: Event) => {
-        const select = e.target as HTMLSelectElement;
-        if (select.value !== NEW_PROJECT) {
-          current = select.value || null;
-          select.title = title(current);
-          return onChange(current);
-        }
-        select.value = current ?? "";       // the old pick stays until the new project exists
-        newProjectDialog(onChange);
-      },
+ *  projects. A client issue never lists another client's own project; a Dev issue lists them last.
+ *  "No project" and "New project…" are pinned under the list. ⇧P opens it. */
+function projectPicker(value: string | null, client: string | null, onChange: (v: string | null) => void, focusKey?: string) {
+  return picker({
+    name: "Project", key: "⇧P", focusKey, value, onPick: onChange,
+    text: (v) => v ?? "No project",
+    groups: () => {
+      // The list holds open projects only; an issue in a completed or canceled one still shows it.
+      const open = state.meta?.projects ?? [];
+      const clients = new Set(state.meta?.client_labels ?? []);
+      const own = client && open.includes(client) ? client : null;
+      const work = sidebarProjects().map((p) => p.name).filter((n) => open.includes(n) && n !== own && !(client && clients.has(n)));
+      const rest = open.filter((p) => p !== own && !work.includes(p) && !clients.has(p));
+      const clientProjects = client ? [] : open.filter((p) => clients.has(p) && !work.includes(p));
+      const extra = value && ![own, ...work, ...rest, ...clientProjects].includes(value) ? [value] : [];
+      return [["Current project", extra], ["Own project", own ? [own] : []], ["Open work", work],
+        [own || work.length ? "Other projects" : "Projects", rest], ["Client projects", clientProjects]];
     },
-    extra ? h("option", { value: extra, selected: true }, extra) : "",
-    optGroup("Own project", own ? [own] : [], value),
-    optGroup("Open work", work, value),
-    optGroup(own || work.length ? "Other projects" : "Projects", rest, value),
-    optGroup("Client projects", clientProjects, value),
-    h("optgroup", { label: "No project" },
-      h("option", { value: "", selected: !value }, "No project"),
-      h("option", { value: NEW_PROJECT }, "New project…")),
-  ));
+    // The old pick stays until the new project exists.
+    pinned: (typed) => [null, { label: typed ? `New project “${typed}”…` : "New project…", run: (name, pick) => newProjectDialog(pick, name) }],
+  });
 }
 
-/** Create adds the project to the team in Linear now, then picks it. */
-function newProjectDialog(onChange: (v: string) => void) {
+/** Create adds the project to the team in Linear now, then picks it. ``name`` fills the box. */
+function newProjectDialog(onChange: (v: string) => void, name = "") {
   const input = h("input", {
-    type: "text", placeholder: "Project name", "aria-label": "Project name",
-    onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.isComposing) void create(); },
+    type: "text", placeholder: "Project name", "aria-label": "Project name", value: name,
+    onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.isComposing && !e.repeat) void create(); },     // a held ↵ from the menu must not create it
   }) as HTMLInputElement;
   const go = h("button", { class: "primary", onclick: () => void create() }, "Create") as HTMLButtonElement;
   const close = modal("New project", h("div", { class: "confirm-body" },
@@ -1690,7 +1674,7 @@ function pickTeam(c: Candidate, d: ApproveIn, key: string) {
 
 /** The team field of a card, when Settings → Linear lists other teams. */
 function teamSelect(teams: CardTeam[], value: string, onChange: (key: string) => void, focusKey: string): HTMLElement {
-  return h("select", { class: "client", title: "The Linear team the issue goes in", "aria-label": "Team", "data-focus": focusKey,
+  return h("select", { class: "team", title: "The Linear team the issue goes in", "aria-label": "Team", "data-focus": focusKey,
       onkeydown: noTypeAhead, onchange: (e: Event) => onChange((e.target as HTMLSelectElement).value) },
     ...teams.map((t) => h("option", { value: t.key, selected: t.key === value }, t.private ? `${t.name} (private)` : t.name)));
 }
@@ -1811,11 +1795,11 @@ function candidateCardBody(c: Candidate): HTMLElement {
     h(
       "div",
       { class: "card-actions" },
-      showFields && clientSelect(newClient ? NEW_CLIENT : val("client_label") ?? null, (v) => {
+      showFields && clientPicker(newClient ? NEW_CLIENT : val("client_label") ?? null, (v) => {
         if (v === NEW_CLIENT) delete d.client_label; else d.client_label = v;
         render();          // the box, the button and the list chip follow the pick
       }, team?.private ? null : c.new_client_label, `client-${c.id}`),
-      showFields && !team && projectSelect(val("project") ?? null, newClient ?? val("client_label") ?? null, (v) => {
+      showFields && !team && projectPicker(val("project") ?? null, newClient ?? val("client_label") ?? null, (v) => {
         d.project = v;
         d.milestone = null;      // a milestone belongs to one project
         render();                // the milestone select follows the pick
@@ -1925,10 +1909,11 @@ function inboxItem(c: Candidate, on: boolean): HTMLElement {
 /** One issue in the Client or Dev list: star, avatar, the full title, then one quiet line with
  *  status, ID, the other field (project on Client, client on Dev), priority, due date and slips.
  *  Click to read it in the pane; the star adds it to Today. */
-/** A row in Client, Dev and Calendar. ``due``: show the due date (Calendar shows it in the group heading instead).
+/** A row in Client, Dev and Calendar. ``depth``: how far under its parent row a sub-issue sits.
+ *  ``due``: show the due date (Calendar shows it in the group heading instead).
  *  ``withMilestone``: name the issue's milestone (a project's page by status). */
 function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField: "client" | "project" | null,
-  nested = false, due = true, withMilestone = false): HTMLElement {
+  depth = 0, due = true, withMilestone = false): HTMLElement {
   const today = localToday();
   const on = state.listSel[kind] === i.id;
   const picked = state.today.some((t) => t.issue_id === i.id);
@@ -1950,12 +1935,13 @@ function listItem(kind: "client" | "dev" | "calendar", i: Issue, showGroupField:
     : i.due_date === today ? h("span", { class: "due-today" }, "due today") : `due ${shortDay(i.due_date)}`);
   if (slip && slip.count) bits.push(slipTag(slip));
   // A sub-issue whose parent isn't shown above it says which issue it belongs to.
-  if (i.parent && !nested) bits.push(`↳ ${i.parent.identifier} ${i.parent.title}`);
+  if (i.parent && !depth) bits.push(`↳ ${i.parent.identifier} ${i.parent.title}`);
   const meta = h("span", { class: "tl-meta" });
   bits.filter((x) => x !== "").forEach((b, n) => { if (n) meta.append(" · "); meta.append(b); });
   return h("div", {
-    class: `tl-item ll-item${on ? " sel" : ""}${nested ? " child" : ""}${i.priority === 1 || i.priority === 2 ? ` prio-${i.priority}` : ""}${state.highlight.has(i.identifier) ? " hl" : ""}`,
-    style: state.highlight.has(i.identifier) ? `--elapsed: ${Date.now() - state.highlightAt}ms` : undefined,
+    class: `tl-item ll-item${on ? " sel" : ""}${depth ? " child" : ""}${i.priority === 1 || i.priority === 2 ? ` prio-${i.priority}` : ""}${state.highlight.has(i.identifier) ? " hl" : ""}`,
+    style: [depth > 1 ? `--depth: ${depth}` : "", state.highlight.has(i.identifier) ? `--elapsed: ${Date.now() - state.highlightAt}ms` : ""]
+      .filter(Boolean).join("; ") || undefined,
     tabindex: "0", "data-id": i.id, role: "option", "aria-selected": String(on),
     onclick: (e: Event) => {
       if ((e.target as HTMLElement).closest("a, button")) return;
@@ -2023,6 +2009,55 @@ function headSummary(bits: (string | Node)[]): HTMLElement {
   const sum = h("span", { class: "ll-sum" });
   bits.filter((x) => x !== "").forEach((x, n) => { if (n) sum.append(" · "); sum.append(x); });
   return sum;
+}
+
+/** The count of your open sub-issues under a row; a click (or → and ←) shows or hides them. */
+function foldButton(i: Issue, under: number): HTMLElement {
+  const shown = !state.folded.has(i.id);
+  return h("button", {
+    class: "sub-fold", "aria-expanded": String(shown), "aria-label": `${shown ? "Hide" : "Show"} ${under} sub-issue${under === 1 ? "" : "s"}`,
+    title: `${under} of your open sub-issues. ${shown ? "Hide" : "Show"} them (${shown ? "←" : "→"})`,
+    onclick: () => toggleFold(i.id),
+  }, svg("svg", { width: 8, height: 8, viewBox: "0 0 8 8", "aria-hidden": "true" },
+    svg("path", { d: "M2.5 1 5.5 4 2.5 7", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" })),
+  String(under));
+}
+
+/** Hide or show the rows under ``id``. A selected row that gets hidden hands the selection to ``id``. */
+function toggleFold(id: string) {
+  const kind = state.tab as "client" | "dev";
+  if (!state.folded.delete(id)) {
+    state.folded.add(id);
+    if (parentsOf(state.listSel[kind] ?? "").includes(id)) state.listSel[kind] = id;
+  }
+  saveFolded();
+  render();
+}
+
+/** Remember the folded rows that are still in your list. */
+function saveFolded() {
+  savePref(FOLDED, [...state.folded].filter((x) => state.issues.some((i) => i.id === x)).join(" "));
+}
+
+/** The ids of ``id``'s parent, its parent's parent and so on, as far as your list holds them. */
+function parentsOf(id: string): string[] {
+  const ids: string[] = [];
+  for (let i = state.issues.find((x) => x.id === id); i?.parent; i = state.issues.find((x) => x.id === i!.parent!.id)) ids.push(i.parent.id);
+  return ids;
+}
+
+/** → shows the selected row's sub-issues, ← hides them, or on a sub-issue selects its parent row. */
+function foldKey(show: boolean): boolean {
+  const kind = state.tab as "client" | "dev";
+  const id = state.listSel[kind];
+  const fold = document.querySelector(".ll-item.sel .sub-fold");
+  if (id && fold && (fold.getAttribute("aria-expanded") === "true") !== show) { toggleFold(id); return true; }
+  const parent = show ? null : state.issues.find((i) => i.id === id)?.parent?.id;
+  if (!parent || !listOrder.ids.includes(parent)) return false;
+  state.listSel[kind] = parent;
+  render();
+  document.querySelector(".ll-item.sel")?.scrollIntoView({ block: "nearest" });
+  return true;
 }
 
 /** ↑/↓ (or j/k) in Client and Dev. */
@@ -2498,11 +2533,11 @@ function issueFields(i: Issue): HTMLElement[] {
     priorityPill(i.priority, (v) => void editIssue(i, { priority: v })),
     dateInput(i.due_date, (v) => void editIssue(i, { due_date: v }), dueClass(i.due_date)),
     h("label", { class: "field-label" }, h("span", {}, "Client"),
-      clientSelect(i.client, (v) => void editIssue(i, own
+      clientPicker(i.client, (v) => void editIssue(i, own
         ? { client: v, project: v && state.meta?.projects.includes(v) ? v : null }
         : { client: v }), null, "pane-client")),
     h("label", { class: "field-label" }, h("span", {}, "Project"),
-      projectSelect(i.project, i.client, (v) => void editIssue(i, { project: v }), "pane-project")),
+      projectPicker(i.project, i.client, (v) => void editIssue(i, { project: v }), "pane-project")),
     ...(milestonesOf(i.project).length ? [h("label", { class: "field-label" }, h("span", {}, "Milestone"),
       milestoneSelect(i.project, i.milestone, (v) => void editIssue(i, { milestone: v }), "pane-milestone"))] : []),
   ];
@@ -3384,6 +3419,11 @@ function todayStage(ctx: TodayCtx): HTMLElement {
             ctx.b.checkin ? h("div", { class: "td-acts" }, h("button", { class: "td-btn", onclick: () => showCheckin(ctx.b.checkin!) }, "Weekly check-in")) : ""]
         : [h("h2", {}, "Nothing left on Today."), h("p", {}, `${ctx.b.error ? CLOSED_UNREAD : `${ctx.b.completed_today.length} done.`} The wrap-up comes in with the 4 PM sweep.`)])));
   }
+  const { issue: sub, back } = paneView(i);
+  if (back) {
+    return h("article", { class: "td-st", "aria-label": sub.identifier },
+      backLine(back), stageTop(sub, ""), titleField(sub, "h2"), ...stageBody(sub, state.today.some((t) => t.issue_id === sub.id)));
+  }
   const body = ctx.off.includes(i) ? offStage(i, ctx) : ctx.moment === "wrapup" ? wrapStage(i, ctx) : focusStage(i, ctx);
   return h("article", { class: "td-st", "aria-label": i.identifier }, ...body);
 }
@@ -3501,7 +3541,7 @@ function todayKey(e: KeyboardEvent): boolean {
   }
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
     const ctx = todayCtx(b);
-    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel)) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
+    if (ctx.sel && isOpen(ctx.sel) && !ctx.off.includes(ctx.sel) && !isSubOpen()) { e.preventDefault(); void markDone(ctx.sel, ctx); return true; }
     return false;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -3558,8 +3598,10 @@ function todayView(): HTMLElement {
 /** The reading pane for one issue (Today, Client, Dev and Calendar): its ID, client or project and
  *  slips, the title, one row with issueFields, then Block time (on Today) or Add to Today, and ⋯;
  *  below, the description, sub-issues and comments. */
-function issuePane(i: Issue): HTMLElement {
+function issuePane(root: Issue): HTMLElement {
+  const { issue: i, back } = paneView(root);
   const t = state.today.find((x) => x.issue_id === i.id);
+  const mine = state.issues.some((x) => x.id === i.id);       // Today holds your open issues only
   loadDetail(i.id);
   const more = h("details", { class: "drop-menu pane-menu" },
     h("summary", { class: "ghost-btn small-btn icon-more", title: "More", "aria-label": "More actions" }, "⋯"),
@@ -3572,14 +3614,15 @@ function issuePane(i: Issue): HTMLElement {
         confirmDelete(i);
       } }, "Delete…")));
   return h("section", { class: "tl-pane", "aria-label": i.identifier },
+    back ? backLine(back) : "",
     h("span", { class: "tl-meta" }, link(`${i.identifier} ↗`, i.url, "ident"), [i.client ?? i.project].filter(Boolean).map((x) => ` · ${x}`).join(""),
       state.slips?.slips[i.id] ? " · " : "", slipTag(state.slips?.slips[i.id])),
     titleField(i, "h3"),
     // One row: issueFields, then Block time (or Add to Today) and ⋯.
     h("div", { class: "tl-fields" }, ...issueFields(i),
       h("span", { class: "tl-actions" },
-        t ? blockControls(t) : h("button", { class: "ghost small-btn", title: "Star it for Today (then you can block time for it)",
-          onclick: () => void toggleToday(i.id) }, "☆ Add to Today"),
+        t ? blockControls(t) : mine ? h("button", { class: "ghost small-btn", title: "Star it for Today (then you can block time for it)",
+          onclick: () => void toggleToday(i.id) }, "☆ Add to Today") : "",
         more, startPopover(i))),
     detailBody(i.id),
   );
@@ -3620,14 +3663,8 @@ function listView(kind: "client" | "dev"): HTMLElement {
   if (!state.issuesLoaded) return h("div", { class: "empty" }, h("p", { class: "muted" }, "Loading from Linear…"));
   const items = state.issues.filter((i) => i.list === kind && matches(i));
   if (!items.length) return h("div", { class: "empty" }, h("p", {}, state.filter ? "No issues match the filter." : "No open issues."));
-  // Sub-issues sit under their parent when the parent is in this list too.
-  const shown = new Set(items.map((i) => i.id));
-  const children = new Map<string, Issue[]>();
-  const top: Issue[] = [];
-  for (const i of items) {
-    if (i.parent && shown.has(i.parent.id)) children.set(i.parent.id, [...(children.get(i.parent.id) ?? []), i]);
-    else top.push(i);
-  }
+  // Sub-issues sit under their parent when the parent is in this list too, at every depth.
+  const { top, kids } = forest(items);
   const groups = new Map<string, Issue[]>();
   for (const i of top) {
     const key = (kind === "client" ? i.client : i.project) ?? "No project";
@@ -3637,20 +3674,21 @@ function listView(kind: "client" | "dev"): HTMLElement {
     a === "No project" ? 1 : b === "No project" ? -1 : a.localeCompare(b));
   const field = kind === "client" ? "client" : "project";
   const order: Issue[] = [];
-  const withChildren = (i: Issue): HTMLElement[] => {
-    const kids = (children.get(i.id) ?? []).sort(sortIssues);
-    order.push(i, ...kids);
-    return [listItem(kind, i, field), ...kids.map((c) => listItem(kind, c, field, true))];
-  };
   const sections = names.map((name) => {
-    const list = groups.get(name)!.sort(sortIssues);
-    const all = list.flatMap((i) => [i, ...(children.get(i.id) ?? [])]);
+    const list = groups.get(name)!;
+    const all = flatten(list, kids, sortIssues, new Set()).map((r) => r.item);
+    const rows = flatten(list, kids, sortIssues, state.folded);
+    order.push(...rows.map((r) => r.item));
     const lead = groupMark(name === "No project" ? null : { kind: kind === "client" ? "client" : "project", name });
     return h("section", { class: "ll-group" },
       groupHead(name, lead, all,
         kind === "client" && name !== "No project"
           ? h("button", { class: "link-btn group-action", onclick: () => void showSummary(name) }, "Weekly summary") : ""),
-      ...list.flatMap(withChildren),
+      ...rows.map((r) => {
+        const row = listItem(kind, r.item, field, r.depth);
+        if (r.under) { row.classList.add("has-fold"); row.append(foldButton(r.item, r.under)); }
+        return row;
+      }),
     );
   });
   return listWithPane(kind, sections, order);
@@ -3761,11 +3799,13 @@ function milestoneSelect(project: string | null, value: string | null, onChange:
   const listed = milestonesOf(project).filter((m) => !m.done || m.name === value);
   const extra = value && !listed.some((m) => m.name === value) ? value : null;
   const title = (v: string | null) => v ? `Milestone: ${v}` : "Milestone";
-  return quietSelect(h("select", {
-    class: "milestone", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
+  // "No milestone" stays quiet until hover or focus, like an empty client or project.
+  return h("select", {
+    class: value ? "milestone" : "milestone quiet-empty", title: title(value), "data-focus": focusKey, onkeydown: noTypeAhead,
     onchange: (e: Event) => {
       const select = e.target as HTMLSelectElement;
       select.title = title(select.value || null);
+      select.classList.toggle("quiet-empty", !select.value);
       onChange(select.value || null);
     },
   },
@@ -3773,7 +3813,7 @@ function milestoneSelect(project: string | null, value: string | null, onChange:
     ...listed.map((m) => h("option", { value: m.name, selected: m.name === value },
       [m.name, m.target_date ? shortDay(m.target_date) : "", m.next ? "next" : ""].filter(Boolean).join(" · "))),
     h("option", { value: "", selected: !value }, "No milestone"),
-  ) as HTMLSelectElement);
+  );
 }
 
 // ---- by status ------------------------------------------------------------------------------
@@ -3804,7 +3844,7 @@ function statusView(kind: "client" | "dev", only?: (i: Issue) => boolean): HTMLE
   return listWithPane(kind, [
     ...groups.map(({ s, list }) => h("section", { class: `ll-group st-group st-${s.type}` },
       groupHead(s.name, h("span", { class: `sdot ll-dot ${statusClass(s)}` }), list),
-      ...list.map((i) => listItem(kind, i, field, false, true, !!only)),     // only: a project's page
+      ...list.map((i) => listItem(kind, i, field, 0, true, !!only)),     // only: a project's page
     )),
     backlogToggle(backlog.length),
   ], shown);
@@ -3893,6 +3933,9 @@ function goTab(id: Tab, highlight: string[] = []) {
   if ((id === "client" || id === "dev") && highlight.length) {
     const first = state.issues.find((i) => i.list === id && state.highlight.has(i.identifier));
     if (first) state.listSel[id] = first.id;
+    // A folded parent would hide them.
+    for (const i of state.issues) if (state.highlight.has(i.identifier)) parentsOf(i.id).forEach((p) => state.folded.delete(p));
+    saveFolded();
   }
   render();
   // Not smooth: the pane's load re-renders the page, and render() keeps the scroll it finds, which stops a smooth one.
@@ -4238,7 +4281,7 @@ setupCalendar({
   toast: (m) => void toast(m),
   issues: () => state.issuesLoaded ? state.issues.filter((i) => i.due_date) : null,
   matches,
-  row: (i, due) => listItem("calendar", i, null, false, due),
+  row: (i, due) => listItem("calendar", i, null, 0, due),
   pane: issuePane,
   slip: (i) => slipTag(state.slips?.slips[i.id]),
   selected: () => state.listSel.calendar,
@@ -4291,6 +4334,7 @@ let renderedTab: Tab | null = null;      // the tab that render() drew last
 
 function render() {
   if (isSetupShown()) return;
+  if (state.tab !== renderedTab) closePicker();      // a re-render on the same tab keeps the menu and what is typed in it
   if (state.tab === "client" || state.tab === "dev" || state.tab === "today" || state.tab === "calendar") ensureSlips();
   ensureLogos([...state.candidates.map((c) => c.client_label), ...state.issues.map((i) => i.client)]);
   renderHeader();
@@ -4417,6 +4461,9 @@ const SHORTCUTS: [string, string, (() => boolean)?][] = [
   ["⇧⌘R", "Reload: restart the backend and the window after a code change"],
   ["e", "Edit the title (an Inbox card, or the issue in Today, Client and Internal)"],
   ["⇧E · ⇧S · ⇧C", "Today, Client, Internal: edit the description · add a sub-issue · comment (⌘↵ posts)"],
+  ["↵ · esc", "Reading pane: open the focused sub-issue in the pane · back to its parent"],
+  ["→ · ←", "Client, Internal: show · hide the selected issue's sub-issues (← on a sub-issue selects its parent)"],
+  ["⇧L · ⇧P", "An Inbox card, or the issue in Today, Client and Internal: pick the client · the project (type part of a name)"],
   ["p", "Today, Client, Internal: start the issue in periscope (a worktree, Claude and a prompt)", () => !!state.meta?.periscope],
   ["p", "Pull requests (To review): review the selected pull request (a worktree, Claude and a prompt)", () => reviewTargets(state.meta).length > 0],
   ["p", "Pull requests (Mine): open the selected pull request's Claude in periscope, or start one on its branch", () => !!state.meta?.periscope],
@@ -4601,10 +4648,16 @@ document.addEventListener("keydown", (e) => {
     stepList(e.key === "ArrowUp" ? -1 : 1);
     return;
   }
+  if (issueList && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")
+      && !target.closest(".tl-pane") && foldKey(e.key === "ArrowRight")) {
+    e.preventDefault();
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".overlay")) return;
-  if (e.key === "p" && state.balanceOpen) return;      // one popover at a time
+  const typed = e.shiftKey ? e.key : e.key.toLowerCase();      // Caps Lock alone gives "P" too
+  if (typed === "p" && state.balanceOpen) return;      // one popover at a time
   // preventDefault: the key must not also type into the field it just focused.
-  if ((state.tab === "today" || state.tab === "calendar" || issueList) && paneKey(e.key)) { e.preventDefault(); return; }
+  if ((state.tab === "today" || state.tab === "calendar" || issueList) && paneKey(typed)) { e.preventDefault(); return; }
 
   // An open status or priority menu takes the next digit.
   const pill = document.querySelector<HTMLDetailsElement>("details.pill-menu[open]");
@@ -4623,6 +4676,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && document.querySelector("details.drop-menu[open]")) { closeMenus(); return; }
+  if (e.key === "Escape" && backFromSub()) { e.preventDefault(); return; }
 
   // Only act on a card you can see (a filter may have hidden the focused one).
   const c = focusedCard() ? focusedCandidate() : undefined;
@@ -4661,6 +4715,9 @@ document.addEventListener("keydown", (e) => {
       else if (c) { closeMenus(); const m = focusedCard()?.querySelector<HTMLDetailsElement>("details.drop-menu:not(.snooze-menu)"); if (m) m.open = true; }
       break;
     case "s": if (c) { closeMenus(); const m = focusedCard()?.querySelector<HTMLDetailsElement>("details.snooze-menu"); if (m) m.open = true; } break;
+    case "L": case "P":         // Caps Lock alone gives "L" too; preventDefault: the key must not type into the filter
+      if (e.shiftKey && c) { e.preventDefault(); focusedCard()?.querySelector<HTMLElement>(`[data-pane="${PANE_KEYS[e.key]}"]`)?.click(); }
+      break;
     default: return;
   }
 });

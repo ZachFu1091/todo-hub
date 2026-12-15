@@ -251,8 +251,11 @@ class FakeLinear:
                      assignee={"name": "Thibault"},
                      comments={"nodes": [{"body": f"note {n}", "createdAt": f"2026-11-0{n}T09:00:00Z",
                                           "user": {"name": "Jordan"}} for n in (4, 2, 3, 1)]},
-                     children={"nodes": [i for i in self.issues if (i.get("parent") or {}).get("id") == issue["id"]]})
+                     children={"nodes": [{**c, "children": {"nodes": self._children(c)}} for c in self._children(issue)]})
         return issue
+
+    def _children(self, issue):
+        return [i for i in self.issues if (i.get("parent") or {}).get("id") == issue["id"]]
 
     def update_issue(self, issue_id, changes):
         """Records the change and returns the issue as Linear would after it; ``self.issues`` stays as it was."""

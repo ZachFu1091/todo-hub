@@ -1,11 +1,12 @@
 {
   "name": "todohub",
   "private": true,
-  "version": "0.19.0",
+  "version": "0.20.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

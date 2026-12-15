@@ -1471,11 +1471,15 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                 for n in nodes[-3:]
             ],
             # Done ones too. A tick in another team gets that team's status (team_status).
-            "sub_issues": [
-                {**shape_issue(n, settings), "assignee": (n.get("assignee") or {}).get("name")}
-                for n in sorted((raw.get("children") or {}).get("nodes", []), key=lambda n: n.get("createdAt") or "")
-            ],
+            "sub_issues": sub_issues(raw),
         }
+
+    def sub_issues(raw: dict) -> list[dict]:
+        """``raw``'s sub-issues, oldest first, each with its own: as deep as the query loaded them."""
+        return [
+            {**shape_issue(n, settings), "assignee": (n.get("assignee") or {}).get("name"), "sub_issues": sub_issues(n)}
+            for n in sorted((raw.get("children") or {}).get("nodes", []), key=lambda n: n.get("createdAt") or "")
+        ]
 
     slip_cache: dict = {"at": 0.0, "data": None}
 

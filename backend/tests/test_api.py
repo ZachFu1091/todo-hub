@@ -973,10 +973,15 @@ def test_issue_preview_lists_sub_issues(env):
     mine.update(parent=parent, team={"id": "team-eng"}, assignee={"name": "Sam"}, createdAt="2026-11-05T10:00:00Z")
     other = make_issue("OPS-7", "Rotate the key")
     other.update(parent=parent, team={"id": "team-ops"}, createdAt="2026-11-04T10:00:00Z")
-    fake.issues += [mine, other]
+    grand = make_issue("ENG-6", "Count the rows")
+    grand.update(parent={"id": "id-ENG-5", "identifier": "ENG-5", "title": "Check the CSV"}, createdAt="2026-11-06T10:00:00Z")
+    fake.issues += [mine, other, grand]
     subs = client.get("/api/issues/ENG-1/preview").json()["sub_issues"]
     assert [(s["identifier"], s["state"]["name"], s["assignee"]) for s in subs] == [
         ("OPS-7", "Todo", None), ("ENG-5", "Done", "Sam")]
+    # One more level, for the pane's tree; Linear's query stops there.
+    assert [[g["identifier"] for g in s["sub_issues"]] for s in subs] == [[], ["ENG-6"]]
+    assert subs[1]["sub_issues"][0]["sub_issues"] == []
     assert client.get("/api/issues/ENG-2/preview").json()["sub_issues"] == []
 
 
