@@ -689,7 +689,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         """What the first-run setup checks: the Linear key, your team, Claude Code, Claude Desktop and gh."""
         try:
             client = linear_factory()
-        except RuntimeError as exc:                  # no key in the Keychain
+        except (RuntimeError, KeyringError) as exc:  # no key, or the Keychain refused to give it
             linear = {"state": "missing", "viewer_name": None, "error": str(exc)}
         else:
             try:

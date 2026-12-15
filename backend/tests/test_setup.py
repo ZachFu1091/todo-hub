@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from keyring.errors import PasswordSetError
+from keyring.errors import KeyringLocked, PasswordSetError
 
 from todohub import api, claude_code
 from todohub.api import create_app
@@ -25,6 +25,10 @@ def no_key():
     raise RuntimeError("No Linear API key. Run `todohub set-linear-key` first.")
 
 
+def keychain_denied():
+    raise KeyringLocked("Failed to unlock the keyring!")
+
+
 @pytest.fixture(autouse=True)
 def no_claude_or_gh(monkeypatch):
     """Claude Code and gh are not on the test Mac, unless a test says so."""
@@ -45,8 +49,9 @@ def client(linear_factory=FakeLinear, linear_for_key=lambda key: FakeLinear()):
     return TestClient(app)
 
 
-@pytest.mark.parametrize("factory, state", [(no_key, "missing"), (RefusedLinear, "refused"),
-                                            (OfflineLinear, "unreachable"), (FakeLinear, "ok")])
+@pytest.mark.parametrize("factory, state", [(no_key, "missing"), (keychain_denied, "missing"),
+                                            (RefusedLinear, "refused"), (OfflineLinear, "unreachable"),
+                                            (FakeLinear, "ok")])
 def test_setup_reads_the_linear_key(factory, state):
     linear = client(linear_factory=factory).get("/api/setup").json()["linear"]
     assert linear["state"] == state
