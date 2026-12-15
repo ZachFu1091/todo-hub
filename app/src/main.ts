@@ -3619,29 +3619,12 @@ function todayKey(e: KeyboardEvent): boolean {
   return true;
 }
 
-/** "Sort: Urgency | Status | Client or project", at the end of Today's title line. */
-function todaySortControl(): HTMLElement {
-  const seg = (id: TodaySort, label: string) => h("button", { class: `seg${state.todaySort === id ? " on" : ""}`,
-    "aria-pressed": String(state.todaySort === id), "data-focus": `sort-${id}`,
-    onclick: () => {
-      state.todaySort = id;
-      savePref(TODAY_SORT, id);
-      render();                         // a new page: keep the focus on the choice and the selected row in view
-      document.querySelector<HTMLElement>(`[data-focus="sort-${id}"]`)?.focus();
-      document.querySelector(".td-row.sel")?.scrollIntoView({ block: "nearest" });
-    } }, label);
-  return h("span", { class: "pr-group" }, h("span", { class: "pr-group-l", "aria-hidden": "true" }, "Sort"),
-    h("span", { class: "segmented", role: "group", "aria-label": "Sort Today by" },
-      seg("urgency", "Urgency"), seg("status", "Status"), seg("clientOrProject", "Client or project")));
-}
-
 function todayView(): HTMLElement {
   ensureBrief();
   const b = state.brief;
   const day = b?.day ?? localToday();
-  const headWith = (right: Node | "") => pageHead("Today", { right,
-    sub: new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }) });
-  const head = headWith("");
+  const sub = new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const head = pageHead("Today", { sub });
   if (!b || !state.issuesLoaded) return h("div", { class: "td" }, head, h("p", { class: "muted" }, "Loading from Linear…"));
   const ctx = todayCtx(b);
   if (ctx.moment === "cover") {
@@ -3664,7 +3647,16 @@ function todayView(): HTMLElement {
     b.note ? claudeBy(b.note.made_at, b.note_run, "Redo", (btn) => void renote(btn))
       : claudeBy(b.plan?.made_at ?? null, b.plan_run, b.plan ? "Re-plan" : "Ask Claude to plan", (btn) => void replan(btn)));
   const empty = !ctx.list.length && !ctx.off.length && !b.completed_today.length;
-  return h("div", { class: "td" }, empty ? head : headWith(todaySortControl()), sky, noteBlock,
+  const sortTab = (id: TodaySort, label: string) => ({ id, label, on: state.todaySort === id, select: () => {
+    state.todaySort = id;
+    savePref(TODAY_SORT, id);
+    render();                         // a new page: keep the focus on the tab and the selected row in view
+    document.querySelector<HTMLElement>(".page-tabs .on")?.focus();
+    document.querySelector(".td-row.sel")?.scrollIntoView({ block: "nearest" });
+  } });
+  const sorted = pageHead("Today", { sub, label: "Sort by",
+    tabs: [sortTab("urgency", "By urgency"), sortTab("status", "By status"), sortTab("clientOrProject", "By client or project")] });
+  return h("div", { class: "td" }, empty ? head : sorted, sky, noteBlock,
     empty
       ? h("div", { class: "td-empty" }, h("div", { class: "td-clear" },
           ...(ctx.moment === "wrapup"
