@@ -56,6 +56,13 @@ const KIND_NAME: Record<string, string | undefined> = {
 
 const FOLDED = "todohub.folded";        // the rows whose sub-issues are hidden in Client and Internal: "<id> <id>"
 
+type TodaySort = "urgency" | "status" | "client";
+const TODAY_SORT = "todohub.todaySort";
+function todaySortPref(): TodaySort {
+  const v = loadPref(TODAY_SORT);
+  return v === "status" || v === "client" ? v : "urgency";
+}
+
 const state = {
   tab: "inbox" as Tab,
   filter: "",
@@ -100,6 +107,8 @@ const state = {
   nightAt: 0,                         // when Wrap my day opened the night cover (ms); 0 when it is closed
   nightFrom: 0,                       // the dusk's height then (px), which the cover opens from
   todaySel: null as string | null,    // Today: the issue in the reading pane
+  /** How Today orders the rows in each side, remembered on this Mac. */
+  todaySort: todaySortPref(),
   todayOffOpen: false,                // Today: the "not on Today" fold (Claude's picks and late issues left out)
   todayDoneOpen: false,               // Today: the "done today" fold
   coverChecked: null as Set<string> | null, // the morning cover's checks, until Start my day
@@ -2627,15 +2636,20 @@ function urgency(i: Issue, b: Brief): number {
   return i.due_date ? 3 : 4;
 }
 
-/** Client and Dev, each in attention order, with a sub-issue under its parent; the side holding the
- *  most urgent item comes first, then the side that's behind its balance target. */
+/** Client and Dev, each in the chosen sort (attention order by default, or by status, or by client or
+ *  project, then attention order), with a sub-issue under its parent; the side holding the most urgent
+ *  item comes first, then the side that's behind its balance target. */
 function todaySections(list: Issue[], b: Brief): TodayCtx["sections"] {
   const pos = new Map(state.today.map((t) => [t.issue_id, t.position]));
+  const statusAt = new Map(statusOrder(list).map((s, n) => [s.id, n]));
   const sides = (["client", "dev"] as const).map((side) => {
     const { top, kids } = forest(list.filter((i) => i.list === side));
     // A parent sorts by its most urgent sub-issue, so a late sub-issue does not sink under it.
     const rank = (i: Issue): number => Math.min(urgency(i, b), ...(kids.get(i.id) ?? []).map(rank));
-    const rows = flatten(top, kids, (x, y) => rank(x) - rank(y) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0), new Set());
+    const name = (i: Issue) => (side === "client" ? i.client : i.project) ?? "\uffff";      // none last
+    const key = (x: Issue, y: Issue) => state.todaySort === "status" ? statusAt.get(x.state.id)! - statusAt.get(y.state.id)!
+      : state.todaySort === "client" ? name(x).localeCompare(name(y)) : 0;
+    const rows = flatten(top, kids, (x, y) => key(x, y) || rank(x) - rank(y) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0), new Set());
     return { side, rows: rows.map((r) => r.item), depth: new Map(rows.map((r) => [r.item.id, r.depth])) };
   });
   const top = (s: { rows: Issue[] }) => Math.min(9, ...s.rows.map((i) => urgency(i, b)));
@@ -3200,9 +3214,13 @@ function rowMeta(i: Issue, ctx: TodayCtx): Child[] {
     bits.push(a ? h("span", {}, "Claude: ", a.action === "move" ? `set due ${dueWord(b, a.move_to!)}` : a.action === "ask" ? "ask" : "clear the date")
       : h("span", { class: "sg" }, "Suggested"));
   }
+  bits.push(h("span", { class: "ll-status" }, h("span", { class: `sdot ${statusClass(i.state)}` }), i.state.name));
+  const tag = priorityTag(i.priority);
+  if (tag) bits.push(tag);
+  const name = state.todaySort === "client" && !ctx.off.includes(i) ? (i.list === "client" ? i.client : i.project) : null;
+  if (name) bits.push(name);
   const due = coverDue(i, b);
-  if (isWaiting(i, b)) bits.push(h("span", {}, "waiting", due ? " · " : "", due));
-  else if (due) bits.push(due);
+  if (due) bits.push(due);
   const t = state.today.find((x) => x.issue_id === i.id);
   if (t?.event_start && t.event_minutes) {
     const s0 = new Date(t.event_start), s1 = new Date(s0.getTime() + t.event_minutes * 60_000);
@@ -3597,11 +3615,22 @@ function todayKey(e: KeyboardEvent): boolean {
   return true;
 }
 
+/** "Sort: Urgency | Status | Client or project", at the end of Today's title line. */
+function todaySortControl(): HTMLElement {
+  const seg = (id: TodaySort, label: string) => h("button", { class: `seg${state.todaySort === id ? " on" : ""}`,
+    "aria-pressed": String(state.todaySort === id),
+    onclick: () => { state.todaySort = id; savePref(TODAY_SORT, id); render(); } }, label);
+  return h("span", { class: "pr-group" }, h("span", { class: "pr-group-l", "aria-hidden": "true" }, "Sort"),
+    h("span", { class: "segmented", role: "group", "aria-label": "Sort Today by" },
+      seg("urgency", "Urgency"), seg("status", "Status"), seg("client", "Client or project")));
+}
+
 function todayView(): HTMLElement {
   ensureBrief();
   const b = state.brief;
   const day = b?.day ?? localToday();
-  const head = pageHead("Today", { sub: new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }) });
+  const sub = new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const head = pageHead("Today", { sub });
   if (!b || !state.issuesLoaded) return h("div", { class: "td" }, head, h("p", { class: "muted" }, "Loading from Linear…"));
   const ctx = todayCtx(b);
   if (ctx.moment === "cover") {
@@ -3624,7 +3653,7 @@ function todayView(): HTMLElement {
     b.note ? claudeBy(b.note.made_at, b.note_run, "Redo", (btn) => void renote(btn))
       : claudeBy(b.plan?.made_at ?? null, b.plan_run, b.plan ? "Re-plan" : "Ask Claude to plan", (btn) => void replan(btn)));
   const empty = !ctx.list.length && !ctx.off.length && !b.completed_today.length;
-  return h("div", { class: "td" }, head, sky, noteBlock,
+  return h("div", { class: "td" }, empty ? head : pageHead("Today", { sub, right: todaySortControl() }), sky, noteBlock,
     empty
       ? h("div", { class: "td-empty" }, h("div", { class: "td-clear" },
           ...(ctx.moment === "wrapup"
@@ -3860,18 +3889,23 @@ function milestoneSelect(project: string | null, value: string | null, onChange:
 /** In progress first, then the not-started statuses in Linear's order, then backlog. */
 const STATUS_RANK: Record<string, number> = { started: 0, unstarted: 1, backlog: 2 };
 
+/** The statuses of ``items``: in progress, then not started in Linear's order, then backlog, then the
+ *  rest (a status the team list doesn't have, from stale meta, still gets a place). */
+function statusOrder(items: Issue[]): Issue["state"][] {
+  const states = (state.meta?.states ?? []).filter((s) => s.type in STATUS_RANK);
+  for (const i of items) if (!states.some((s) => s.id === i.state.id)) states.push(i.state);
+  return states.map((s, n) => ({ s, n }))
+    .sort((a, b) => (STATUS_RANK[a.s.type] ?? 3) - (STATUS_RANK[b.s.type] ?? 3) || a.n - b.n)
+    .map((x) => x.s);
+}
+
 /** Client or Dev issues as one table per open Linear status, in the same rows as the grouped
  *  view. Change a row's status with its status menu and it moves to that group. */
 function statusView(kind: "client" | "dev", only?: (i: Issue) => boolean): HTMLElement {
   if (!state.issuesLoaded) return h("div", { class: "empty" }, h("p", { class: "muted" }, "Loading from Linear…"));
   const items = state.issues.filter((i) => (only ? only(i) : i.list === kind) && matches(i));
   if (!items.length) return h("div", { class: "empty" }, h("p", {}, state.filter ? "No issues match the filter." : "No open issues."));
-  const states = (state.meta?.states ?? []).filter((s) => s.type in STATUS_RANK);
-  // Statuses the issues use but the team list doesn't have (stale meta) still get a group.
-  for (const i of items) if (!states.some((s) => s.id === i.state.id)) states.push(i.state);
-  const order = states.map((s, n) => ({ s, n }))
-    .sort((a, b) => (STATUS_RANK[a.s.type] ?? 3) - (STATUS_RANK[b.s.type] ?? 3) || a.n - b.n)
-    .map((x) => x.s);
+  const order = statusOrder(items);
   const backlog = items.filter((i) => i.state.type === "backlog");
   // The row shows the other field: the client on Client, the project on Dev, the client in a project.
   const other = kind === "client" && !only ? "project" : "client";
