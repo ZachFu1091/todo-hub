@@ -478,7 +478,7 @@ def _coord(value, limit: float) -> float | None:
 
 
 def get_linear_key() -> str:
-    """The Linear personal API key: macOS Keychain first, then $LINEAR_API_KEY."""
+    """The Linear personal API key: $LINEAR_API_KEY first, then the macOS Keychain."""
     env = os.environ.get("LINEAR_API_KEY")
     if env:
         return env

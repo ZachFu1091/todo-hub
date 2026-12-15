@@ -686,29 +686,37 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
 
     @app.get("/api/setup", dependencies=auth)
     def setup_state() -> dict:
-        """What the first-run setup checks: the Linear key, your team, Claude Code, Claude Desktop and gh."""
-        try:
-            client = linear_factory()
-        except (RuntimeError, KeyringError) as exc:  # no key, or the Keychain refused to give it
-            linear = {"state": "missing", "viewer_name": None, "error": str(exc)}
-        else:
+        """What the first-run setup checks: the Linear key, your team, Claude Code, Claude Desktop and gh.
+        The checks run at the same time, so the reply waits only for the slowest one."""
+        def claude_check() -> tuple[str | None, dict]:
+            claude = claude_code.find_claude(settings)
+            return claude, claude_code.auth_status(settings) if claude else {}
+
+        with ThreadPoolExecutor(3) as pool:
+            claude_future = pool.submit(claude_check)
+            desktop = pool.submit(claude_desktop.is_installed)
+            gh = pool.submit(gh_state, settings) if settings.dev_tools else None
             try:
-                linear = {"state": "ok", "viewer_name": client.viewer_name(), "error": None}
-            except LinearAuthError as exc:
-                linear = {"state": "refused", "viewer_name": None, "error": str(exc)}
-            except LinearError as exc:               # Linear is down: the setup does not show for that
-                linear = {"state": "unreachable", "viewer_name": None, "error": str(exc)}
-            finally:
-                client.close()
-        claude = claude_code.find_claude(settings)
-        status = claude_code.auth_status(settings) if claude else {}
+                client = linear_factory()
+            except (RuntimeError, KeyringError) as exc:  # no key, or the Keychain refused to give it
+                linear = {"state": "missing", "viewer_name": None, "error": str(exc)}
+            else:
+                try:
+                    linear = {"state": "ok", "viewer_name": client.viewer_name(), "error": None}
+                except LinearAuthError as exc:
+                    linear = {"state": "refused", "viewer_name": None, "error": str(exc)}
+                except LinearError as exc:               # Linear is down: the setup does not show for that
+                    linear = {"state": "unreachable", "viewer_name": None, "error": str(exc)}
+                finally:
+                    client.close()
+        claude, status = claude_future.result()
         return {
             "linear": linear,
             "team_key": settings.team_key,
             "claude_code": {"path": claude and claude_code.tilde(claude), "signed_in": status.get("loggedIn") is True,
                             "email": status.get("email"), "org": status.get("orgName")},
-            "claude_desktop": claude_desktop.is_installed(),
-            "gh": {"needed": settings.dev_tools, "state": gh_state(settings) if settings.dev_tools else None},
+            "claude_desktop": desktop.result(),
+            "gh": {"needed": settings.dev_tools, "state": gh.result() if gh else None},
         }
 
     @app.put("/api/setup/linear-key", dependencies=auth)
@@ -735,7 +743,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             raise HTTPException(500, f"The Keychain did not save the key: {exc}. "
                                      "Try again, and choose Always Allow if macOS asks.") from None
         with lock:
-            cache["meta"] = None                     # the next read uses the new key
+            cache["meta"] = None                     # the team data is read again, with the new key
         return setup_state()
 
     @app.post("/api/setup/claude-login", dependencies=auth)

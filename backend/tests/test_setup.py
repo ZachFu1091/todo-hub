@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from keyring.errors import KeyringLocked, PasswordSetError
@@ -68,13 +70,13 @@ def test_setup_gives_the_saved_team():
 def test_setup_reads_claude_code(monkeypatch):
     c = client()
     assert c.get("/api/setup").json()["claude_code"] == {"path": None, "signed_in": False, "email": None, "org": None}
-    monkeypatch.setattr(claude_code, "find_claude", lambda settings: "/opt/homebrew/bin/claude")
+    monkeypatch.setattr(claude_code, "find_claude", lambda settings: str(Path.home() / ".local/bin/claude"))
     monkeypatch.setattr(claude_code, "auth_status", lambda settings: {"loggedIn": False})
     assert c.get("/api/setup").json()["claude_code"]["signed_in"] is False
     monkeypatch.setattr(claude_code, "auth_status",
                         lambda settings: {"loggedIn": True, "email": "ada@example.com", "orgName": "Example Inc."})
     assert c.get("/api/setup").json()["claude_code"] == {
-        "path": "/opt/homebrew/bin/claude", "signed_in": True, "email": "ada@example.com", "org": "Example Inc."}
+        "path": "~/.local/bin/claude", "signed_in": True, "email": "ada@example.com", "org": "Example Inc."}
 
 
 def test_setup_checks_gh_only_with_dev_tools(tmp_home):
@@ -87,6 +89,20 @@ def test_a_good_key_is_saved_and_never_sent_back(keychain):
     r = client().put("/api/setup/linear-key", json={"key": " lin_api_good \n"})
     assert r.status_code == 200 and keychain == {"key": "lin_api_good"}
     assert r.json()["linear"]["state"] == "ok" and "lin_api_good" not in r.text
+
+
+def test_a_saved_key_reads_the_team_again(keychain):
+    reads = []
+
+    class CountingLinear(FakeLinear):
+        def team_meta(self, team_key, client_group):
+            reads.append(team_key)
+            return super().team_meta(team_key, client_group)
+
+    c = client(linear_factory=CountingLinear)
+    assert c.get("/api/meta").status_code == 200 and len(reads) == 1
+    assert c.put("/api/setup/linear-key", json={"key": "lin_api_good"}).status_code == 200
+    assert c.get("/api/meta").status_code == 200 and len(reads) == 2
 
 
 def test_a_refused_key_is_not_saved(keychain):
