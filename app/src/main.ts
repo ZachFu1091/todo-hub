@@ -56,11 +56,11 @@ const KIND_NAME: Record<string, string | undefined> = {
 
 const FOLDED = "todohub.folded";        // the rows whose sub-issues are hidden in Client and Internal: "<id> <id>"
 
-type TodaySort = "urgency" | "status" | "client";
+type TodaySort = "urgency" | "status" | "clientOrProject";
 const TODAY_SORT = "todohub.todaySort";
 function todaySortPref(): TodaySort {
   const v = loadPref(TODAY_SORT);
-  return v === "status" || v === "client" ? v : "urgency";
+  return v === "status" || v === "clientOrProject" ? v : "urgency";
 }
 
 const state = {
@@ -2639,16 +2639,23 @@ function urgency(i: Issue, b: Brief): number {
 /** Client and Dev, each in the chosen sort (attention order by default, or by status, or by client or
  *  project, then attention order), with a sub-issue under its parent; the side holding the most urgent
  *  item comes first, then the side that's behind its balance target. */
+/** What Today's "Client or project" sort uses: the client of a client issue, the project of an internal one. */
+function clientOrProject(i: Issue): string | null {
+  return i.list === "client" ? i.client : i.project;
+}
+
 function todaySections(list: Issue[], b: Brief): TodayCtx["sections"] {
   const pos = new Map(state.today.map((t) => [t.issue_id, t.position]));
-  const statusAt = new Map(statusOrder(list).map((s, n) => [s.id, n]));
+  // By name: another team's "In Progress" sorts with yours.
+  const statusAt = new Map<string, number>();
+  statusOrder(list).forEach((s, n) => { if (!statusAt.has(s.name)) statusAt.set(s.name, n); });
   const sides = (["client", "dev"] as const).map((side) => {
     const { top, kids } = forest(list.filter((i) => i.list === side));
     // A parent sorts by its most urgent sub-issue, so a late sub-issue does not sink under it.
     const rank = (i: Issue): number => Math.min(urgency(i, b), ...(kids.get(i.id) ?? []).map(rank));
-    const name = (i: Issue) => (side === "client" ? i.client : i.project) ?? "\uffff";      // none last
-    const key = (x: Issue, y: Issue) => state.todaySort === "status" ? statusAt.get(x.state.id)! - statusAt.get(y.state.id)!
-      : state.todaySort === "client" ? name(x).localeCompare(name(y)) : 0;
+    const byName = (x: string | null, y: string | null) => x === y ? 0 : x === null ? 1 : y === null ? -1 : x.localeCompare(y);   // none last
+    const key = (x: Issue, y: Issue) => state.todaySort === "status" ? statusAt.get(x.state.name)! - statusAt.get(y.state.name)!
+      : state.todaySort === "clientOrProject" ? byName(clientOrProject(x), clientOrProject(y)) : 0;
     const rows = flatten(top, kids, (x, y) => key(x, y) || rank(x) - rank(y) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0), new Set());
     return { side, rows: rows.map((r) => r.item), depth: new Map(rows.map((r) => [r.item.id, r.depth])) };
   });
@@ -3217,7 +3224,7 @@ function rowMeta(i: Issue, ctx: TodayCtx): Child[] {
   bits.push(h("span", { class: "ll-status" }, h("span", { class: `sdot ${statusClass(i.state)}` }), i.state.name));
   const tag = priorityTag(i.priority);
   if (tag) bits.push(tag);
-  const name = state.todaySort === "client" && !ctx.off.includes(i) ? (i.list === "client" ? i.client : i.project) : null;
+  const name = state.todaySort === "clientOrProject" && !ctx.off.includes(i) ? clientOrProject(i) : null;
   if (name) bits.push(name);
   const due = coverDue(i, b);
   if (due) bits.push(due);
@@ -3618,19 +3625,26 @@ function todayKey(e: KeyboardEvent): boolean {
 /** "Sort: Urgency | Status | Client or project", at the end of Today's title line. */
 function todaySortControl(): HTMLElement {
   const seg = (id: TodaySort, label: string) => h("button", { class: `seg${state.todaySort === id ? " on" : ""}`,
-    "aria-pressed": String(state.todaySort === id),
-    onclick: () => { state.todaySort = id; savePref(TODAY_SORT, id); render(); } }, label);
+    "aria-pressed": String(state.todaySort === id), "data-focus": `sort-${id}`,
+    onclick: () => {
+      state.todaySort = id;
+      savePref(TODAY_SORT, id);
+      render();                         // a new page: keep the focus on the choice and the selected row in view
+      document.querySelector<HTMLElement>(`[data-focus="sort-${id}"]`)?.focus();
+      document.querySelector(".td-row.sel")?.scrollIntoView({ block: "nearest" });
+    } }, label);
   return h("span", { class: "pr-group" }, h("span", { class: "pr-group-l", "aria-hidden": "true" }, "Sort"),
     h("span", { class: "segmented", role: "group", "aria-label": "Sort Today by" },
-      seg("urgency", "Urgency"), seg("status", "Status"), seg("client", "Client or project")));
+      seg("urgency", "Urgency"), seg("status", "Status"), seg("clientOrProject", "Client or project")));
 }
 
 function todayView(): HTMLElement {
   ensureBrief();
   const b = state.brief;
   const day = b?.day ?? localToday();
-  const sub = new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
-  const head = pageHead("Today", { sub });
+  const headWith = (right: Node | "") => pageHead("Today", { right,
+    sub: new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }) });
+  const head = headWith("");
   if (!b || !state.issuesLoaded) return h("div", { class: "td" }, head, h("p", { class: "muted" }, "Loading from Linear…"));
   const ctx = todayCtx(b);
   if (ctx.moment === "cover") {
@@ -3653,7 +3667,7 @@ function todayView(): HTMLElement {
     b.note ? claudeBy(b.note.made_at, b.note_run, "Redo", (btn) => void renote(btn))
       : claudeBy(b.plan?.made_at ?? null, b.plan_run, b.plan ? "Re-plan" : "Ask Claude to plan", (btn) => void replan(btn)));
   const empty = !ctx.list.length && !ctx.off.length && !b.completed_today.length;
-  return h("div", { class: "td" }, empty ? head : pageHead("Today", { sub, right: todaySortControl() }), sky, noteBlock,
+  return h("div", { class: "td" }, empty ? head : headWith(todaySortControl()), sky, noteBlock,
     empty
       ? h("div", { class: "td-empty" }, h("div", { class: "td-clear" },
           ...(ctx.moment === "wrapup"
