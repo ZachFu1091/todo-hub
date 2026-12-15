@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, ApiError, isOff, waitForBackend } from "./api";
+import { api, ApiError, isOff, needsSetup, waitForBackend } from "./api";
 import { copyText, h, link, loadPref, modal, pageHead, savePref, svg } from "./dom";
 import type { Child } from "./dom";
 import { insightsView, invalidateInsights, showSweepHistory } from "./insights";
@@ -10,6 +10,7 @@ import { hideButton, setupSidebar, sidebarEdge, toggleSidebar } from "./sidebar"
 import { daylightLocation, setDaylightLocation, sunTimes } from "./daylight";
 import { currentSchedule, currentSides, linearChoices, loadSettings, settingsView } from "./settings";
 import type { SettingsCtx } from "./settings";
+import { showSetup } from "./setup";
 import { lockIcon, membersText } from "./teams";
 import { CATEGORIES, CATEGORY_NAME, categoryIcon, clientLogo, ensureLogos, groupMark, taskAvatar } from "./avatars";
 import type { Category } from "./avatars";
@@ -4528,6 +4529,7 @@ function isTextField(el: Element | null): boolean {
 };
 
 document.addEventListener("keydown", (e) => {
+  if (document.querySelector("#app.setup-mode")) return;       // the setup has its own keys
   const target = e.target as HTMLElement;
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
   if ((e.metaKey || e.ctrlKey) && e.key === ",") {          // the Mac's usual Settings shortcut
@@ -4676,6 +4678,14 @@ async function start() {
   } catch (e) {
     state.error = e instanceof ApiError ? e.message : String(e);
     render();
+    return;
+  }
+  // A new user sets up first: no working Linear key, or no team. If the check fails, the app opens as usual.
+  const setup = await api.setup().catch(() => null);
+  if (setup && needsSetup(setup)) {
+    const app = document.querySelector<HTMLElement>("#app")!;
+    app.classList.add("setup-mode");
+    void showSetup(app, setup, () => location.reload());
     return;
   }
   invalidateInsights();          // a kept Insights tab loaded before the backend answered
