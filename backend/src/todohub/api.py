@@ -877,6 +877,13 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         db.set_today(day, [*ids, issue_id])
         return {"day": day, "issue_id": issue_id}
 
+    def add_subtasks_to_today(subtasks: list[dict], warnings: list[str]) -> None:
+        """Put the subtasks that approve made on Today, with one warning for those that do not fit."""
+        left = [s["identifier"] for s in subtasks if not add_to_today(s["id"], [])]
+        if left:
+            warnings.append(f"Today is full ({TODAY_MAX} issues), so {', '.join(left)} "
+                            f"{'is' if len(left) == 1 else 'are'} not on it.")
+
     @app.post("/api/candidates/{cid}/approve", dependencies=auth)
     def approve(cid: int, edit: ApproveIn | None = None) -> dict:
         c = candidate_or_404(cid)
@@ -996,6 +1003,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                     warnings.append(f"Subtask not created ({sub['title']}): {exc}")
         finally:
             client.close()
+        if edit.for_today:
+            add_subtasks_to_today(created, warnings)
 
         return {
             "candidate": updated,
@@ -1131,6 +1140,8 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                             warnings.append(f"Subtask not created ({sub['title']}): {exc}")
         finally:
             client.close()
+        if body.for_today:
+            add_subtasks_to_today(created, warnings)
         return {"candidate": updated, "issue": shape_issues([target])[0], "subtasks": created,
                 "warnings": warnings}
 
@@ -1275,8 +1286,9 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
     def undo(cid: int) -> dict:
         """Put an approved or dropped candidate back in the Inbox, reversing what it did in Linear:
         created issues go to Linear's trash, a closed or merged-into issue gets its old fields back,
-        and posted comments are deleted. An issue it put on Today comes off that day's list. A client label
-        it created stays. If Linear fails part-way, what's left is kept for a retry."""
+        and posted comments are deleted. The issue it put on Today, and each issue it deletes, come off
+        that day's list. A client label it created stays. If Linear fails part-way, what's left is kept
+        for a retry."""
         c = candidate_or_404(cid)
         if c["status"] == "pending":
             raise HTTPException(409, "Nothing to undo: it's already in the Inbox")
@@ -1304,8 +1316,11 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
                         warnings.append(f"A link on {c['linear_identifier']} wasn't removed: {exc}")
                     record["attachments"].remove(attachment_id)
                     db.set_undo(cid, record)
-                while record.get("issues"):          # subtasks first, then the parent
-                    client.delete_issue(record["issues"][-1])
+                day = record["today"]["day"] if record.get("today") else today_str()
+                while record.get("issues"):          # subtasks first, then the parent; each comes off Today
+                    gone = record["issues"][-1]
+                    client.delete_issue(gone)
+                    db.set_today(day, [i["issue_id"] for i in db.get_today(day) if i["issue_id"] != gone])
                     record["issues"].pop()
                     db.set_undo(cid, record)
                 for comment_id in list(record.get("comments", [])):

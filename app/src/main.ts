@@ -265,12 +265,13 @@ async function loadToday() {
   state.today = (await api.today()).items;
 }
 
-/** Returns whether the issue is on Today (it is not when Today is full). */
-async function loadTodayAndCheckOnCover(issueId: string): Promise<boolean> {
+/** Returns whether the issue is on Today (it is not when Today is full). It and its new subtasks on
+ *  Today are checked on the cover. */
+async function loadTodayAndCheckOnCover(issueId: string, subtasks: Issue[]): Promise<boolean> {
   await loadToday().catch(() => undefined);
-  const onToday = state.today.some((t) => t.issue_id === issueId);
-  if (onToday) state.coverChecked?.add(issueId);
-  return onToday;
+  const on = (id: string) => state.today.some((t) => t.issue_id === id);
+  for (const id of [issueId, ...subtasks.map((s) => s.id)]) if (on(id)) state.coverChecked?.add(id);
+  return on(issueId);
 }
 
 async function loadRun() {
@@ -373,7 +374,7 @@ async function approve(c: Candidate, opts: { quiet?: boolean; delegate?: Teammat
     }
     const added = new Set([issue.id, ...subtasks.map((s) => s.id)]);
     if (!opts.delegate) state.issues = [issue, ...subtasks, ...state.issues.filter((i) => !added.has(i.id))];
-    const onToday = !!edit.for_today && !opts.delegate && await loadTodayAndCheckOnCover(issue.id);
+    const onToday = !!edit.for_today && !opts.delegate && await loadTodayAndCheckOnCover(issue.id, subtasks);
     // The cover and "Recently decided" read this list; a batch reloads it at the end.
     if (!opts.quiet) void api.decided().then((d) => { state.decided = d; if (!editing()) render(); }, () => undefined);
     const extra = (subtasks.length ? ` with ${subtasks.length} subtask${subtasks.length === 1 ? "" : "s"}` : "")
@@ -425,7 +426,7 @@ async function merge(c: Candidate) {
     const added = new Set(subtasks.map((s) => s.id));
     state.issues = [...subtasks, ...state.issues.filter((i) => !added.has(i.id)).map((i) => (i.id === issue.id ? issue : i))];
     previews.delete(issue.identifier);     // it has a new comment now
-    const onToday = !!edit.for_today && await loadTodayAndCheckOnCover(issue.id);
+    const onToday = !!edit.for_today && await loadTodayAndCheckOnCover(issue.id, subtasks);
     const did = [
       "comment",
       subtasks.length ? `${subtasks.length} sub-issue${subtasks.length === 1 ? "" : "s"}` : "",
@@ -2070,18 +2071,45 @@ function stepList(delta: number) {
 }
 
 // ---- today ----------------------------------------------------------------------------------
-async function saveToday(ids: string[]) {
+const TODAY_MAX = 30;      // the backend's limit
+
+/** Your open sub-issues of an issue, every level. */
+function subIssueIds(id: string): string[] {
+  const { kids } = forest(state.issues.filter(isOpen));
+  const walk = (x: string): string[] => (kids.get(x) ?? []).flatMap((k) => [k.id, ...walk(k.id)]);
+  return walk(id);
+}
+
+/** ``ids``, plus your open sub-issues (every level) of each issue that ``ids`` newly puts on Today, as
+ *  many as fit. One that you unchecked on the cover stays off. */
+function withSubIssues(ids: string[], unchecked = new Set<string>()): string[] {
+  const was = new Set(state.today.map((t) => t.issue_id));
+  const out = new Set(ids);
+  let left = 0;
+  for (const id of ids.filter((x) => !was.has(x))) {
+    for (const sub of subIssueIds(id)) {
+      if (out.has(sub) || unchecked.has(sub)) continue;
+      if (out.size < TODAY_MAX) out.add(sub); else left++;
+    }
+  }
+  if (left) toast(`Today is full (${TODAY_MAX} issues), so ${plural(left, "sub-issue")} stayed off it`);
+  return [...out];
+}
+
+async function saveToday(ids: string[], unchecked?: Set<string>) {
   try {
-    state.today = (await api.setToday(ids)).items;
+    state.today = (await api.setToday(withSubIssues(ids, unchecked))).items;
   } catch (e) {
     fail(e);
   }
   render();
 }
 
+/** Star or un-star: an issue that comes off Today takes its sub-issues with it. */
 function toggleToday(issueId: string) {
   const ids = state.today.map((t) => t.issue_id);
-  void saveToday(ids.includes(issueId) ? ids.filter((x) => x !== issueId) : [...ids, issueId]);
+  const off = new Set([issueId, ...subIssueIds(issueId)]);
+  void saveToday(ids.includes(issueId) ? ids.filter((x) => !off.has(x)) : [...ids, issueId]);
 }
 
 function nextHalfHour(): string {
@@ -2282,7 +2310,7 @@ async function blockFirst(i: Issue, btn: HTMLButtonElement, minutes: number, sta
   btn.textContent = "Blocking…";
   try {
     if (!state.today.some((t) => t.issue_id === i.id)) {
-      state.today = (await api.setToday([...state.today.map((t) => t.issue_id), i.id])).items;
+      state.today = (await api.setToday(withSubIssues([...state.today.map((t) => t.issue_id), i.id]))).items;
     }
     state.today = (await api.block(i.id, start, minutes)).items;
     toast(`Blocked ${fmtMinutes(minutes)} at ${clock(start)} on your calendar`);
@@ -2568,7 +2596,7 @@ interface TodayCtx {
   moment: Moment;
   list: Issue[];                          // on Today: open, and at wrap-up also the ones done today
   off: Issue[];                           // through the day: Claude's picks and late issues not on Today
-  sections: { side: "client" | "dev"; rows: Issue[] }[];
+  sections: { side: "client" | "dev"; rows: Issue[]; depth: Map<string, number> }[];   // a sub-issue under its parent
   order: Issue[];                         // j / k order: the sections, then the open "not on Today" fold
   sel: Issue | null;
 }
@@ -2599,16 +2627,18 @@ function urgency(i: Issue, b: Brief): number {
   return i.due_date ? 3 : 4;
 }
 
-/** Client and Dev, each in attention order; the side holding the most urgent item comes first,
- *  then the side that's behind its balance target. */
+/** Client and Dev, each in attention order, with a sub-issue under its parent; the side holding the
+ *  most urgent item comes first, then the side that's behind its balance target. */
 function todaySections(list: Issue[], b: Brief): TodayCtx["sections"] {
   const pos = new Map(state.today.map((t) => [t.issue_id, t.position]));
-  const sides = (["client", "dev"] as const).map((side) => ({
-    side,
-    rows: list.filter((i) => i.list === side)
-      .sort((x, y) => urgency(x, b) - urgency(y, b) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0)),
-  }));
-  const top = (s: { rows: Issue[] }) => (s.rows.length ? urgency(s.rows[0], b) : 9);
+  const sides = (["client", "dev"] as const).map((side) => {
+    const { top, kids } = forest(list.filter((i) => i.list === side));
+    // A parent sorts by its most urgent sub-issue, so a late sub-issue does not sink under it.
+    const rank = (i: Issue): number => Math.min(urgency(i, b), ...(kids.get(i.id) ?? []).map(rank));
+    const rows = flatten(top, kids, (x, y) => rank(x) - rank(y) || (pos.get(x.id) ?? 0) - (pos.get(y.id) ?? 0), new Set());
+    return { side, rows: rows.map((r) => r.item), depth: new Map(rows.map((r) => [r.item.id, r.depth])) };
+  });
+  const top = (s: { rows: Issue[] }) => Math.min(9, ...s.rows.map((i) => urgency(i, b)));
   const behind = behindSide()?.side;
   return sides.sort((x, y) => top(x) - top(y) || (x.side === behind ? -1 : y.side === behind ? 1 : 0));
 }
@@ -2933,7 +2963,7 @@ function moveCoverFocus(delta: number) {
 /** Start my day: what's checked becomes Today (what you unchecked comes off), and the sun rises. */
 async function startDay(b: Brief) {
   const checked = state.coverChecked ?? new Set<string>();
-  const { picks, approved } = coverRows(b);
+  const { picks, approved, already } = coverRows(b);
   const ids = [...state.today.map((t) => t.issue_id).filter((id) => checked.has(id)),
     ...[...picks.map((p) => p.issue), ...approved.map((a) => a.issue)].map((i) => i.id)
       .filter((id) => checked.has(id) && !state.today.some((t) => t.issue_id === id))];
@@ -2946,7 +2976,8 @@ async function startDay(b: Brief) {
   if (!reduce) window.setTimeout(() => { state.planRiseChecked = null; if (state.tab === "today") render(); }, RISE_MS + 50);
   render();                             // the sun starts rising now; the list below follows the save
   state.todaySel = null;                // then the most urgent item of the new list
-  await saveToday(ids);
+  const shown = [...picks.map((p) => p.issue), ...approved.map((a) => a.issue), ...already];
+  await saveToday(ids, new Set(shown.map((i) => i.id).filter((id) => !checked.has(id))));
 }
 
 // ---- the wrap-up's dusk ------------------------------------------------------------------------
@@ -3183,13 +3214,14 @@ function rowMeta(i: Issue, ctx: TodayCtx): Child[] {
   return bits.flatMap((x, n) => (n ? [" · ", x] : [x]));
 }
 
-function todayRow(i: Issue, ctx: TodayCtx): HTMLElement {
+function todayRow(i: Issue, ctx: TodayCtx, depth = 0): HTMLElement {
   const decided = ctx.moment === "wrapup" && isDecided(i, ctx.b);
   const on = ctx.sel?.id === i.id;
   // Client's row (.tl-item); a decided row drops its priority edge.
   const edge = !decided && (i.priority === 1 || i.priority === 2) ? ` prio-${i.priority}` : "";
   return h("button", {
-    class: `tl-item td-row${on ? " sel" : ""}${edge}${decided ? " dec" : ""}`,
+    class: `tl-item td-row${on ? " sel" : ""}${edge}${decided ? " dec" : ""}${depth ? " child" : ""}`,
+    style: depth > 1 ? `--depth: ${depth}` : undefined,
     "aria-current": String(on), "data-id": i.id,
     onclick: () => selectToday(i.id),
   },
@@ -3220,7 +3252,7 @@ function todaySection(s: TodayCtx["sections"][number], ctx: TodayCtx): HTMLEleme
         onclick: () => { state.balanceOpen = !state.balanceOpen; render(); } },
         `Behind the ${pct(behind.target)} target this week, so lean ${s.side === "client" ? "client" : "internal"}${ctx.moment === "wrapup" ? " tomorrow" : ""}.`),
       state.balanceOpen ? balancePopover(behind, w, ctx.b.waiting_state) : "") : "",
-    ...s.rows.map((i) => todayRow(i, ctx)));
+    ...s.rows.map((i) => todayRow(i, ctx, s.depth.get(i.id))));
 }
 
 function todayQueue(ctx: TodayCtx): HTMLElement {
@@ -3476,13 +3508,15 @@ async function moveToTomorrow(i: Issue, keepOnToday: boolean) {
   const b = state.brief;
   if (!b) return;
   const before = state.today.map((t) => t.issue_id);
-  const had = b.next_today.includes(i.id);
+  const moving = [i.id, ...subIssueIds(i.id).filter((id) => before.includes(id))];     // its sub-issues on Today go with it
+  const fresh = moving.filter((id) => !b.next_today.includes(id));
   selectAfter(i, todayCtx(b));
   try {
-    setNextToday(await api.carryOver([i.id]));
-    if (!keepOnToday) state.today = (await api.setToday(before.filter((x) => x !== i.id))).items;
-    offerUndo(`${i.identifier} moved to ${weekday(b.next_day)}'s Today list`, `${i.identifier} is back`, async () => {
-      if (!had) setNextToday(await api.uncarry([i.id]));
+    setNextToday(await api.carryOver(moving));
+    if (!keepOnToday) state.today = (await api.setToday(before.filter((x) => !moving.includes(x)))).items;
+    const what = `${i.identifier}${moving.length > 1 ? ` and ${plural(moving.length - 1, "sub-issue")}` : ""}`;
+    offerUndo(`${what} moved to ${weekday(b.next_day)}'s Today list`, `${what} ${moving.length > 1 ? "are" : "is"} back`, async () => {
+      if (fresh.length) setNextToday(await api.uncarry(fresh));
       if (!keepOnToday) state.today = (await api.setToday(before)).items;
       state.todaySel = i.id;
     });
@@ -3510,9 +3544,12 @@ async function copyDraft(i: Issue, text: string, decides: boolean) {
 async function addToToday(i: Issue) {
   const before = state.today.map((t) => t.issue_id);
   try {
-    state.today = (await api.setToday([...before, i.id])).items;
+    const ids = withSubIssues([...before, i.id]);
+    state.today = (await api.setToday(ids)).items;
     state.todaySel = i.id;
-    offerUndo(`${i.identifier} added to Today`, `${i.identifier} is off Today again`, async () => {
+    const subs = ids.length - before.length - 1;
+    const what = `${i.identifier}${subs ? ` and ${plural(subs, "sub-issue")}` : ""}`;
+    offerUndo(`${what} added to Today`, `${what} ${subs ? "are" : "is"} off Today again`, async () => {
       state.today = (await api.setToday(before)).items;
     });
   } catch (e) {

@@ -62,6 +62,7 @@ After an update, macOS can ask whether `todohub-backend` can use the Linear key 
   - **Snooze** (**s**) hides the card for a time.
   - **Undo** (**⌘Z**) reverses the last actions.
 - **Today:** your list for the day.
+  - Add an issue, and your open sub-issues of it come too. Take it off, or move it to the next day, and they go with it. A sub-issue sits under its parent when both are on Today.
   - In the morning, Claude suggests a plan. Tick what you take on, then click **Start my day**.
   - During the day, the list shows what is late and due. Claude writes a short note at midday.
   - In the evening, the wrap-up shows what you did and suggests a next step for each open issue. **Wrap my day** moves the rest to the next workday.
