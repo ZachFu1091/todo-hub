@@ -26,6 +26,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from keyring.errors import KeyringError
 from pydantic import BaseModel, Field
 
 from . import calendar_block, digest, gmail_draft, handled
@@ -34,13 +35,13 @@ from . import claude_code, claude_desktop, cursor, logos, mutes, pulls, schedule
 from .categories import categorize
 from .config import (DEFAULT_CHAT_PROMPT, DEFAULT_CODE_PROMPT, DEFAULT_REVIEW_PROMPT, SCHEDULE_DAYS, SCHEDULE_EVERY,
                      SCHEDULE_FIRST, SCHEDULE_LAST, SOURCE_FIELDS, Settings, get_linear_key, load_settings,
-                     read_overrides, source_state, write_overrides)
+                     read_overrides, set_linear_key, source_state, write_overrides)
 from .db import DB
-from .linear import (Linear, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload, matching_client_labels,
-                     milestone_of, name_key, shape_issue)
+from .linear import (Linear, LinearAuthError, LinearError, TeamMeta, card_teams, client_labels_of, is_linear_upload,
+                     matching_client_labels, milestone_of, name_key, shape_issue)
 from .periscope import Periscope, PeriscopeError, bring_to_front, claudes, pr_links, pr_repos, review_prs
 from .selfcmd import self_command
-from .sources import SourceError
+from .sources import SourceError, gh_state
 from .start import (StartError, claude_name, default_repo, fill_prompt, fill_review_prompt, latest_session,
                     remember_repo, session_comment)
 from .sweep import (SOURCE_PROMPTS, TEAM_RULE, User, _env, next_working_day, rules_values, source_prompt, sweep_starts,
@@ -152,6 +153,10 @@ class MeetingPrepIn(BaseModel):
 
 class WeeklyCapIn(BaseModel):
     weekly_cap: float | None = Field(default=None, gt=0, le=100_000)     # US$; None = no cap
+
+
+class LinearKeyIn(BaseModel):
+    key: str = Field(min_length=1)     # a Linear personal API key; never logged or sent back
 
 
 class SidesIn(BaseModel):
@@ -292,6 +297,7 @@ def issue_description(c: dict) -> str:
 
 def create_app(settings: Settings | None = None, db: DB | None = None,
                linear_factory: Callable[[], Linear] | None = None,
+               linear_for_key: Callable[[str], Linear] = Linear,
                sweep_launcher: Callable[[list[str]], None] | None = None,
                block_fn: Callable[..., str | None] | None = None,
                draft_fn: Callable[[str, str], str | None] | None = None,
@@ -302,7 +308,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
     settings = settings or load_settings()
     db = db or DB(settings.db_path)
     db.release()     # approvals interrupted by a crash go back to the Inbox
-    linear_factory = linear_factory or (lambda: Linear(get_linear_key()))
+    linear_factory = linear_factory or (lambda: linear_for_key(get_linear_key()))
     periscope_factory = periscope_factory or (lambda: Periscope(settings.periscope_url))
     front = front_fn or bring_to_front
     name_claude = name_fn or (lambda ident, title: claude_name(settings, ident, title))
@@ -677,6 +683,69 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
         if teams_change:
             team_meta(refresh=True)      # the statuses, projects, client labels and card teams follow the teams
         return settings_body()
+
+    @app.get("/api/setup", dependencies=auth)
+    def setup_state() -> dict:
+        """What the first-run setup checks: the Linear key, your team, Claude Code, Claude Desktop and gh."""
+        try:
+            client = linear_factory()
+        except RuntimeError as exc:                  # no key in the Keychain
+            linear = {"state": "missing", "viewer_name": None, "error": str(exc)}
+        else:
+            try:
+                linear = {"state": "ok", "viewer_name": client.viewer_name(), "error": None}
+            except LinearAuthError as exc:
+                linear = {"state": "refused", "viewer_name": None, "error": str(exc)}
+            except LinearError as exc:               # Linear is down: the setup does not show for that
+                linear = {"state": "unreachable", "viewer_name": None, "error": str(exc)}
+            finally:
+                client.close()
+        claude = claude_code.find_claude(settings)
+        status = claude_code.auth_status(settings) if claude else {}
+        return {
+            "linear": linear,
+            "team_key": settings.team_key,
+            "claude_code": {"path": claude and claude_code.tilde(claude), "signed_in": status.get("loggedIn") is True,
+                            "email": status.get("email"), "org": status.get("orgName")},
+            "claude_desktop": claude_desktop.is_installed(),
+            "gh": {"needed": settings.dev_tools, "state": gh_state(settings) if settings.dev_tools else None},
+        }
+
+    @app.put("/api/setup/linear-key", dependencies=auth)
+    def save_linear_key(body: LinearKeyIn) -> dict:
+        """Check the key with Linear, then keep it in the Keychain. A key that Linear refuses is not saved."""
+        key = body.key.strip()
+        # A 422 reply and an httpx error both repeat the value they refuse, so a bad key stops here.
+        if not re.fullmatch(r"[!-~]{1,200}", key):
+            raise HTTPException(400, "This is not a Linear key. Copy it again from Linear: "
+                                     "the whole key starts with lin_api_.")
+        client = linear_for_key(key)
+        try:
+            client.viewer_name()
+        except LinearAuthError:
+            raise HTTPException(400, "Linear did not accept this key. Copy it again from Linear: "
+                                     "the whole key starts with lin_api_.") from None
+        except LinearError as exc:
+            raise HTTPException(502, f"Could not reach Linear to check the key: {exc}") from None
+        finally:
+            client.close()
+        try:
+            set_linear_key(key)
+        except KeyringError as exc:
+            raise HTTPException(500, f"The Keychain did not save the key: {exc}. "
+                                     "Try again, and choose Always Allow if macOS asks.") from None
+        with lock:
+            cache["meta"] = None                     # the next read uses the new key
+        return setup_state()
+
+    @app.post("/api/setup/claude-login", dependencies=auth)
+    def claude_login() -> dict:
+        """Open Terminal with Claude Code's sign-in. The setup reads the result with Check again."""
+        claude = claude_code.find_claude(settings) or settings.claude_path
+        script = claude_code.write_script(settings.home / "start", "claude-login", str(Path.home()),
+                                          [claude, "auth", "login"])
+        claude_code.open_script(script)              # a StartError becomes a 502 with its text
+        return {"ok": True}
 
     @app.put("/api/settings/slack-groups", dependencies=auth)
     def set_slack_groups(body: SlackGroupsIn) -> dict:
