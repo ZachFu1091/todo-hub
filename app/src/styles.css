@@ -892,9 +892,23 @@ button.theme:hover { color: var(--ink); }
 .tl-comment { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .tl-comment-body { margin-top: 2px; }
 .tl-subs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.tl-subs li { display: flex; align-items: baseline; gap: 8px; font-size: 13px; min-width: 0; }
+.tl-subs .tl-subs { margin: 4px 0 0 22px; }          /* a sub-issue's own sub-issues, under it */
+.tl-subs li { font-size: 13px; min-width: 0; }
+.sub-line { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+/* The whole row opens the sub-issue in the pane; the wash reaches 4px past the text. */
+.sub-row { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; margin: -2px -6px -2px -4px; padding: 2px 6px 2px 4px;
+  border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: 1.45; text-align: left; cursor: pointer; }
+.sub-row:hover { background: var(--surface-2); }
+.sub-row:hover .ident { color: var(--ink); }
+.sub-row:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
 .tl-subs .ident { flex: none; font-size: 12px; }
 .tl-subs .dtitle { flex: 1; min-width: 0; }
+/* Over an opened sub-issue: back to the issue it belongs to. */
+.pane-back { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
+.pane-back .link-btn { flex: none; font-variant-numeric: tabular-nums; }
+.pane-back-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-back kbd { margin-left: auto; flex: none; }
+.td-st > .pane-back { margin-bottom: 8px; }
 @container (max-width: 720px) { .tl-grid { grid-template-columns: 1fr; } .tl-pane { position: static; max-height: none; } }
 .tl-item > .avatar.sm { margin-top: 0; }
 
@@ -1584,7 +1598,7 @@ details.more[open] > summary { margin-bottom: 10px; }
 .tl-subs input[type="checkbox"] { flex: none; align-self: flex-start; width: 14px; height: 14px; margin: 2.5px 0 0;
   accent-color: var(--accent); }
 .tl-subs .sub-gap { flex: none; width: 14px; }
-.tl-subs li.closed .dtitle { color: var(--muted); text-decoration: line-through; }
+.tl-subs li.closed > .sub-line .dtitle { color: var(--muted); text-decoration: line-through; }
 .sub-add { display: block; width: calc(100% + 14px); margin: 4px -7px 0; padding: 4px 6px;
   border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: 13px; }
 .sub-add::placeholder, .comment-input::placeholder { color: var(--muted); }
@@ -1649,7 +1663,18 @@ details.more[open] > summary { margin-bottom: 10px; }
 .ll-rule { flex: 1; min-width: 16px; height: 1px; background: var(--border); }
 .ll-group > h2 .group-action { font-size: 12px; white-space: nowrap; }
 .ll-item .star { margin-top: 1px; }
-.ll-item.child { margin-left: 24px; }
+.ll-item.child { margin-left: calc(var(--depth, 1) * 24px); }
+/* The count of a row's open sub-issues, at the title line's end: the meta line keeps the row's width. */
+.ll-item.has-fold { position: relative; }
+.ll-item.has-fold .tl-title { padding-right: 48px; }
+.sub-fold { position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 7px;
+  border: 0; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 12px; line-height: 17px;
+  font-variant-numeric: tabular-nums; cursor: pointer; }
+.sub-fold:hover { color: var(--ink); }
+.sub-fold:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.sub-fold svg { transition: transform .12s; }
+.sub-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .sub-fold svg { transition: none; } }
 .ll-status { display: inline-flex; align-items: center; gap: 5px; }
 .ll-status .sdot { width: 7px; height: 7px; }
 .sdot.s-todo { background: var(--s-todo-ink); }
