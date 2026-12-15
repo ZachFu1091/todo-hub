@@ -4519,6 +4519,7 @@ function isTextField(el: Element | null): boolean {
 /** Called by the app's Edit → Undo (⌘Z): in the box a post just emptied, undo the post; in another
  *  text field, undo typing; else the last action. */
 (window as unknown as { todohubUndo: () => void }).todohubUndo = () => {
+  if (document.querySelector("#app.setup-mode")) { document.execCommand("undo"); return; }     // the setup only undoes typing
   const post = postToUndoIn(document.activeElement);
   if (post) { void undo(post); return; }
   if (isTextField(document.activeElement)) {
