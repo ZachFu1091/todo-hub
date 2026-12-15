@@ -734,7 +734,7 @@ def create_app(settings: Settings | None = None, db: DB | None = None,
             raise HTTPException(400, "Linear did not accept this key. Copy it again from Linear: "
                                      "the whole key starts with lin_api_.") from None
         except LinearError as exc:
-            raise HTTPException(502, f"Could not reach Linear to check the key: {exc}") from None
+            raise HTTPException(502, f"Could not check the key with Linear: {exc}") from None
         finally:
             client.close()
         try:

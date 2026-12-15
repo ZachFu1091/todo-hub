@@ -486,7 +486,7 @@ def get_linear_key() -> str:
 
     key = keyring.get_password(KEYRING_SERVICE, KEYRING_LINEAR)
     if not key:
-        raise RuntimeError("No Linear API key. Run `todohub set-linear-key` first.")
+        raise RuntimeError("No Linear API key. Open TodoHub to paste one, or run `todohub set-linear-key`.")
     return key
 
 

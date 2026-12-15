@@ -104,7 +104,7 @@ class Linear:
         except httpx.HTTPError as exc:
             raise LinearError(f"Can't reach Linear: {exc}") from exc
         if resp.status_code == 401:
-            raise LinearAuthError("Linear rejected the API key (401).")
+            raise LinearAuthError("Linear rejected the API key (401). Quit and reopen TodoHub to paste a new one.")
         if resp.status_code >= 400 and not resp.headers.get("content-type", "").startswith("application/json"):
             raise LinearError(f"Linear returned HTTP {resp.status_code}.")
         body = resp.json()

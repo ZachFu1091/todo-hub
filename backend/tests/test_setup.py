@@ -115,7 +115,7 @@ def test_a_refused_key_is_not_saved(keychain):
 def test_a_key_is_not_saved_when_linear_is_down(keychain):
     r = client(linear_for_key=lambda key: OfflineLinear()).put("/api/setup/linear-key", json={"key": "lin_api_x"})
     assert r.status_code == 502 and keychain == {}
-    assert r.json()["error"] == "Could not reach Linear to check the key: Can't reach Linear: offline"
+    assert r.json()["error"] == "Could not check the key with Linear: Can't reach Linear: offline"
 
 
 def test_the_keychain_error_is_shown(monkeypatch):

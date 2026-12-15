@@ -30,7 +30,7 @@ At each start, after the backend answers, the app reads `GET /api/setup`. The se
 - there is no Linear key, or Linear refuses the key, or
 - no team is chosen.
 
-When Linear cannot be reached (no network, or a Linear outage), the setup does not show. The app opens and shows its usual Linear error, so an outage never locks a user out.
+When Linear cannot be reached (no network, or a Linear outage), the setup does not show for that alone. The app opens and shows its usual Linear error, so an outage never locks a user out. A user with no team still sees the setup, on the key step, even then.
 
 The setup screen has no sidebar. When the user clicks **Open TodoHub** on the last step, the app loads as usual.
 
@@ -62,7 +62,7 @@ Returns the state of each step:
 {
   "linear": {"state": "ok", "viewer_name": "Alex Kim", "error": null},
   "team_key": "ENG",
-  "claude_code": {"path": "/Users/alex/.local/bin/claude", "signed_in": true, "email": "alex@example.com", "org": "Example Inc."},
+  "claude_code": {"path": "~/.local/bin/claude", "signed_in": true, "email": "alex@example.com", "org": "Example Inc."},
   "claude_desktop": false,
   "gh": {"needed": true, "state": "missing"}
 }
@@ -73,11 +73,11 @@ Returns the state of each step:
   - `missing`: there is no key.
   - `refused`: Linear refuses the key.
   - `unreachable`: Linear cannot be reached. `error` holds the reason.
-- The Linear client raises a new `LinearAuthError` (a kind of `LinearError`) when Linear refuses the key: HTTP 401, or a GraphQL error with the code `AUTHENTICATION_ERROR`. Other errors stay `LinearError`. The 401 text no longer says to run `todohub set-linear-key`, because the app shows it too.
+- The Linear client raises a new `LinearAuthError` (a kind of `LinearError`) when Linear refuses the key: HTTP 401, or a GraphQL error with the code `AUTHENTICATION_ERROR`. Other errors stay `LinearError`. The 401 text says "Linear rejected the API key (401). Quit and reopen TodoHub to paste a new one.", because the app shows it too.
 - `team_key` is the saved team, or `""`.
 - `gh.state` is `ok`, `signed_out` or `missing`, and `null` when Dev tools are off.
 - The teams for the select come from `GET /api/teams`, after the key is saved. The schedule comes from `GET /api/settings`, which works without a key. Both endpoints exist.
-- Each check has a short timeout, so a slow `claude` or `gh` does not hold the screen.
+- The Claude Code, Claude Desktop and gh checks run at the same time as the Linear check, so a start waits for the slowest one. The timeouts are Linear's client timeout (30 s), 15 s for Claude Code, 10 s for gh and 3 s for Claude Desktop.
 
 ### `PUT /api/setup/linear-key`
 
@@ -119,6 +119,9 @@ The team uses `PUT /api/settings/linear`. The schedule uses `POST /api/settings/
 | Case | Text |
 |---|---|
 | Linear refuses the key | "Linear did not accept this key. Copy it again from Linear: the whole key starts with lin_api_." |
+| A key that is not a key (spaces, line breaks, over 200 characters) | "This is not a Linear key. Copy it again from Linear: the whole key starts with lin_api_." |
+| Linear cannot be reached when the key is saved | "Could not check the key with Linear: `<reason>`." |
+| There is no saved key | "No Linear API key. Open TodoHub to paste one, or run `todohub set-linear-key`." |
 | The Keychain does not save the key | "The Keychain did not save the key: `<reason>`. Try again, and choose Always Allow if macOS asks." |
 | Claude Code not found | "Not found on this Mac." |
 | Claude Code not signed in | "Installed, but not signed in." |

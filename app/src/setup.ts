@@ -90,7 +90,7 @@ function steps(): Step[] {
       why: "TodoHub reads your Linear issues with this key, and creates an issue when you approve a task.",
       status: linearOk ? `Signed in to Linear as ${s.linear.viewer_name}.`
         : s.linear.state === "refused" ? "Linear did not accept the saved key. Paste a new one."
-        : s.linear.state === "unreachable" ? `Could not reach Linear: ${s.linear.error}`
+        : s.linear.state === "unreachable" ? s.linear.error ?? "Could not reach Linear."
         : "Paste a personal API key from Linear.",
       body: keyBody,
     },
@@ -192,6 +192,8 @@ function claudeBody(): (Node | string)[] {
   if (!cc.path) return [
     h("div", { class: "su-field" }, link("How to install Claude Code ↗", CLAUDE_CODE_URL, "su-link"), again),
     h("div", { class: "su-hint" }, "Install it and sign in, then click Check again."),
+    h("div", { class: "su-hint" },
+      "Installed with nvm or another version manager? Set claude_path in config.toml to the full path that `which claude` prints in Terminal."),
   ];
   return [
     h("div", { class: "su-field" }, h("button", { type: "button", class: "ghost small-btn", disabled: busy === "login",
@@ -249,7 +251,7 @@ function render() {
         }, "Continue"))),
   ] : [
     h("h2", { tabindex: -1 }, ready ? "TodoHub is ready" : "Not ready yet"),
-    h("p", { class: "su-why" }, ready ? "You can change each step later in Settings."
+    h("p", { class: "su-why" }, ready ? "You can change your team and the schedule later in Settings."
       : "Finish the needed steps first: the Linear key, your team and Claude Code."),
     h("div", { class: "su-list" }, ...list.map((y) => h("div", { class: "su-row" }, icon(y.mark), h("b", {}, y.name), h("span", {}, y.status)))),
     h("div", { class: "su-nav" },
