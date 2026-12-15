@@ -59,6 +59,7 @@ const FOLDED = "todohub.folded";        // the rows whose sub-issues are hidden 
 
 type TodaySort = "urgency" | "status" | "clientOrProject";
 const TODAY_SORT = "todohub.todaySort";
+const TODAY_SORTS: [TodaySort, string][] = [["urgency", "By urgency"], ["status", "By status"], ["clientOrProject", "By client or project"]];
 function todaySortPref(): TodaySort {
   const v = loadPref(TODAY_SORT);
   return v === "status" || v === "clientOrProject" ? v : "urgency";
@@ -3619,29 +3620,20 @@ function todayKey(e: KeyboardEvent): boolean {
   return true;
 }
 
-/** "Sort: Urgency | Status | Client or project", at the end of Today's title line. */
-function todaySortControl(): HTMLElement {
-  const seg = (id: TodaySort, label: string) => h("button", { class: `seg${state.todaySort === id ? " on" : ""}`,
-    "aria-pressed": String(state.todaySort === id), "data-focus": `sort-${id}`,
-    onclick: () => {
-      state.todaySort = id;
-      savePref(TODAY_SORT, id);
-      render();                         // a new page: keep the focus on the choice and the selected row in view
-      document.querySelector<HTMLElement>(`[data-focus="sort-${id}"]`)?.focus();
-      document.querySelector(".td-row.sel")?.scrollIntoView({ block: "nearest" });
-    } }, label);
-  return h("span", { class: "pr-group" }, h("span", { class: "pr-group-l", "aria-hidden": "true" }, "Sort"),
-    h("span", { class: "segmented", role: "group", "aria-label": "Sort Today by" },
-      seg("urgency", "Urgency"), seg("status", "Status"), seg("clientOrProject", "Client or project")));
+function setTodaySort(sort: TodaySort) {
+  state.todaySort = sort;
+  savePref(TODAY_SORT, sort);
+  render();
+  document.querySelector(".td-row.sel")?.scrollIntoView({ block: "nearest" });    // the order changed
 }
 
 function todayView(): HTMLElement {
   ensureBrief();
   const b = state.brief;
   const day = b?.day ?? localToday();
-  const headWith = (right: Node | "") => pageHead("Today", { right,
-    sub: new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }) });
-  const head = headWith("");
+  const sub = new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const head = pageHead("Today", { sub, label: "Sort by",       // on every Today screen, so the header keeps its height
+    tabs: TODAY_SORTS.map(([id, label]) => ({ id, label, on: state.todaySort === id, select: () => setTodaySort(id) })) });
   if (!b || !state.issuesLoaded) return h("div", { class: "td" }, head, h("p", { class: "muted" }, "Loading from Linear…"));
   const ctx = todayCtx(b);
   if (ctx.moment === "cover") {
@@ -3664,7 +3656,7 @@ function todayView(): HTMLElement {
     b.note ? claudeBy(b.note.made_at, b.note_run, "Redo", (btn) => void renote(btn))
       : claudeBy(b.plan?.made_at ?? null, b.plan_run, b.plan ? "Re-plan" : "Ask Claude to plan", (btn) => void replan(btn)));
   const empty = !ctx.list.length && !ctx.off.length && !b.completed_today.length;
-  return h("div", { class: "td" }, empty ? head : headWith(todaySortControl()), sky, noteBlock,
+  return h("div", { class: "td" }, head, sky, noteBlock,
     empty
       ? h("div", { class: "td-empty" }, h("div", { class: "td-clear" },
           ...(ctx.moment === "wrapup"
@@ -4562,7 +4554,7 @@ const SHORTCUTS: [string, string, (() => boolean)?][] = [
   ["n · d · a · o", "Today: copy the nudge or message · Claude's due date · add to Today · open in Linear"],
   ["x · ↵", "Today, in the morning: check a suggestion · start the day"],
   ["w", "Today, in the evening: wrap my day (the open issues with no step go on the next working day's list)"],
-  ["v", "Client / Internal: group by client or project ↔ by status; a project with milestones: by milestone ↔ by status. Calendar: List ↔ Month"],
+  ["v", "Client / Internal: group by client or project ↔ by status; a project with milestones: by milestone ↔ by status. Today: by urgency → by status → by client or project. Calendar: List ↔ Month"],
   ["[ ] · { }", "Calendar: move the selected issue's due date a working day · a week (in Linear, with undo)"],
   ["1 – 3", "Calendar: All, Client, Internal", () => currentSides().client_side],
   ["1 – 5 · Space · o · l", "Pull requests: pick a view · open or close the row · open it in GitHub · open its Linear issue. ⌘R refreshes all", () => currentSides().dev_tools],
@@ -4779,6 +4771,9 @@ document.addEventListener("keydown", (e) => {
     case "v":
       if (state.tab === "client" || state.tab === "dev") {
         setLayout(state.tab, state.listLayout[state.tab] === "status" ? "group" : "status");
+      } else if (state.tab === "today") {
+        const at = TODAY_SORTS.findIndex(([id]) => id === state.todaySort);
+        setTodaySort(TODAY_SORTS[(at + 1) % TODAY_SORTS.length][0]);
       }
       break;
     case "/": e.preventDefault(); document.querySelector<HTMLInputElement>(".filter")?.focus(); break;

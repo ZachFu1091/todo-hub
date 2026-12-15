@@ -86,7 +86,7 @@ export function pageHead(title: string, opts: { sub?: string; tabs?: PageTab[]; 
     h("div", { class: "page-tabline" },
       h("div", { class: "page-tabs", role: "tablist", "aria-label": opts.label ?? `${title} view` },
         ...opts.tabs.map((t) => h("button", {
-          role: "tab", class: t.on ? "on" : "", "aria-selected": String(t.on), onclick: t.select,
+          role: "tab", class: t.on ? "on" : "", "aria-selected": String(t.on), onclick: t.select, "data-focus": `page-tab-${t.id}`,
           id: t.controls && `tab-${t.id}`, "aria-controls": t.controls, tabindex: t.controls && (t.on ? "0" : "-1"),
         }, t.label, t.count !== undefined && h("span", { class: "count" }, String(t.count))))),
       opts.right ? h("span", { class: "page-right" }, opts.right) : ""));
