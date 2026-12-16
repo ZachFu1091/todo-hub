@@ -495,13 +495,6 @@ def get_linear_key() -> str:
     return key
 
 
-def set_key_command() -> str:
-    """The command that saves the Linear key, for this install: the app's own binary, or Python from a checkout."""
-    import shlex
-    from .selfcmd import self_command
-    return f"`{shlex.join([*self_command('cli'), 'set-linear-key'])}`"
-
-
 def set_linear_key(key: str) -> None:
     import keyring
 

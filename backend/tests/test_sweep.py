@@ -835,12 +835,12 @@ def test_milestone_field_lists_open_milestones_of_the_listed_projects(settings):
     assert "\n     - Globex: Beta (next, target 2026-12-15); Launch" in capture      # indented under its list item
 
 
-def _init_with(monkeypatch, tools, debug=""):
-    """Stub the start-up check: Claude Code loads ``tools``, and its connector fetch writes ``debug``."""
+def _init_with(monkeypatch, tools, debug="", servers=()):
+    """Stub the start-up check: Claude Code loads ``tools`` and ``servers``, and its connector fetch writes ``debug``."""
     def init_event(s, cmd=(), **kw):
         if debug and "--debug-file" in cmd:
             open(cmd[cmd.index("--debug-file") + 1], "w").write(debug)
-        return {"tools": tools}
+        return {"tools": tools, "mcp_servers": list(servers)}
     monkeypatch.setattr(sweep.connectors, "init_event", init_event)
 
 
@@ -885,7 +885,14 @@ def test_a_loaded_connector_with_unknown_tool_names_says_so(settings, monkeypatc
     _init_with(monkeypatch, [*settings.slack_tools, *settings.grain_tools, *settings.hubspot_tools,
                              *settings.calendar_tools, "mcp__claude_ai_Gmail__search_emails_v2"])
     missing = MISSING(settings)
-    assert set(missing) == {"gmail"} and "Settings → Sources" in missing["gmail"] and "/logout" not in missing["gmail"]
+    assert set(missing) == {"gmail"} and "gmail_tools" in missing["gmail"] and "/logout" not in missing["gmail"]
+
+
+def test_a_connector_that_did_not_connect_says_to_reconnect_it(settings, monkeypatch):
+    _init_with(monkeypatch, [*settings.slack_tools, *settings.grain_tools, *settings.hubspot_tools, *settings.calendar_tools],
+               servers=[{"name": "claude.ai Gmail", "status": "needs-auth"}])
+    missing = MISSING(settings)
+    assert set(missing) == {"gmail"} and "Reconnect Gmail" in missing["gmail"] and "/logout" not in missing["gmail"]
 
 
 def test_without_turns_off_only_the_named_sources(settings):

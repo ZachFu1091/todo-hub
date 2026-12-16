@@ -242,14 +242,20 @@ def missing(settings: Settings, timeout: float = 30) -> dict[str, str]:
     if outage.connector_failure(lines) is not None:
         return {}
     loaded = set(event.get("tools") or [])
+    servers = {s.get("name"): s.get("status") for s in event.get("mcp_servers") or []}
     out = {}
     for server, source in BUILTIN.items():
         if not wanted[source] or loaded & set(wanted[source]):
             continue
         name = CONNECTOR_NAMES[source]
+        status = servers.get(f"claude.ai {name}")
         if any(t.startswith(f"{CONNECTOR_PREFIX}{server}__") for t in loaded):
             out[source] = (f"The {name} connector is connected, but none of the tools TodoHub may use are among its "
-                           "tools, so it wasn't read. Pick its tools again in Settings → Sources.")
+                           "tools, so it wasn't read. Its tool names may have changed: update TodoHub, or set "
+                           f"`{SOURCE_FIELDS[source][0]}` in config.toml.")
+        elif status not in (None, "connected"):
+            out[source] = (f"The claude.ai {name} connector didn't connect ({status}), so it wasn't read. Reconnect "
+                           f"{name} in claude.ai → Settings → Connectors, or turn this source off.")
         else:
             out[source] = (f"Claude Code didn't load the claude.ai {name} connector, so it wasn't read. In Terminal, "
                            f"run `claude`, then `/mcp`, and check that {name} is connected. If it isn't listed, run "

@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from .categories import categorize
-from .config import Settings, set_key_command
+from .config import Settings
 
 log = logging.getLogger("todohub.linear")
 
