@@ -4,6 +4,7 @@ import importlib.resources
 import json
 import re
 import stat
+import subprocess
 import sys
 import textwrap
 
@@ -922,3 +923,61 @@ def test_a_run_that_returned_a_result_keeps_not_reported(settings, tmp_path):
     run = sweep.run_sweep(settings)
     assert run["error"].startswith("Claude Code ended with")
     assert {s["source"]: s["detail"] for s in run["sources"]}["gmail"] == "Not reported by the sweep."
+
+
+# ---- cost ---------------------------------------------------------------------------------------
+def test_one_off_runs_go_in_the_runs_table_with_their_cost(monkeypatch):
+    settings = load_settings()
+    db = DB(settings.db_path)
+    out = {"stdout": json.dumps({"result": "ok", "total_cost_usd": 0.04, "num_turns": 2}), "rc": 0}
+    monkeypatch.setattr(sweep.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, out["rc"], stdout=out["stdout"], stderr=""))
+    assert sweep.run_claude_code(settings, ["claude"], 5, "draft")["result"] == "ok"
+    out.update(stdout=json.dumps({"result": "denied", "is_error": True, "total_cost_usd": 0.01}), rc=1)
+    with pytest.raises(sweep.ClaudeCodeError):
+        sweep.run_claude_code(settings, ["claude"], 5, "block")
+    runs = [(r["trigger"], r["status"], r["cost_usd"], r["num_turns"], r["error"]) for r in reversed(db.list_runs())]
+    assert runs == [("draft", "ok", 0.04, 2, None), ("block", "error", 0.01, None, "Claude Code failed: denied")]
+
+
+def test_a_sweep_does_not_start_once_the_week_reaches_the_cap(monkeypatch):
+    settings = load_settings()
+    settings.weekly_cap = 1.0
+    db = DB(settings.db_path)
+    db.finish_run(db.start_run("capture", "x"), "ok", cost_usd=1.2)
+    monkeypatch.setattr(sweep.subprocess, "run", lambda *a, **kw: pytest.fail("Claude Code ran"))
+    out = sweep.run_sweep(settings, "schedule")
+    assert out == {"status": "paused", "error": "Sweeps are paused: this week's runs cost $1.20, and the weekly cap "
+                                                 "is $1.00. They start again on Monday."}
+    assert [r["trigger"] for r in db.list_runs()] == ["capture"]
+
+
+def test_weekly_cap_in_settings_counts_this_weeks_runs_and_stops_run_now():
+    settings = load_settings()
+    db = DB(settings.db_path)
+    launched = []
+    client = TestClient(create_app(settings, db, linear_factory=FakeLinear, sweep_launcher=launched.append))
+    assert client.get("/api/settings").json()["cost"] == {"week_usd": 0, "weekly_cap": None, "paused": None}
+    last_week = db.start_run("schedule", "x")
+    db.finish_run(last_week, "ok", cost_usd=9.0)
+    before_monday = (stats.first_day(1) - timedelta(minutes=1)).astimezone(timezone.utc).isoformat()
+    with db.connect() as c:
+        c.execute("UPDATE runs SET started_at = ? WHERE id = ?", (before_monday, last_week))
+    for trigger, cost in (("schedule", 1.5), ("draft", 0.25), ("capture", None)):
+        db.finish_run(db.start_run(trigger, "x"), "ok", cost_usd=cost)
+
+    assert client.put("/api/settings/weekly-cap", json={"weekly_cap": 0}).status_code == 422
+    cost = client.put("/api/settings/weekly-cap", json={"weekly_cap": 2}).json()["cost"]
+    assert cost == {"week_usd": 1.75, "weekly_cap": 2.0, "paused": None}       # last week's $9 is left out
+    assert client.post("/api/sweep").status_code == 202
+
+    db.finish_run(db.start_run("block", "x"), "ok", cost_usd=0.5)
+    paused = client.get("/api/settings").json()["cost"]["paused"]
+    assert paused.startswith("Sweeps are paused: this week's runs cost $2.25, and the weekly cap is $2.00.")
+    r = client.post("/api/sweep")
+    assert r.status_code == 409 and r.json()["error"].endswith("raise the cap in Settings → Schedule.")
+    assert client.get("/api/runs/latest").json()["week_cost"]["paused"] == paused
+    assert len(launched) == 1
+
+    assert client.put("/api/settings/weekly-cap", json={"weekly_cap": None}).json()["cost"]["paused"] is None
+    assert client.post("/api/sweep").status_code == 202

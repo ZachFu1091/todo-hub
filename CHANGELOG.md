@@ -2,6 +2,28 @@
 
 What changed in each TodoHub release, newest first. The app's update panel shows the newest section, and anyone can read this file.
 
+## v0.21.1
+
+- **Today's sort uses tabs, as Client and Internal do:** **By urgency**, **By status** and **By client or project** sit under the title, in place of the Sort buttons at the top right, and **v** steps through them. A keyboard user on a page tab, in Today, Client or Internal, keeps the focus when the page refreshes.
+
+## v0.21.0
+
+- **Sub-issues, easier to reach:**
+  - **In the reading pane,** the sub-issues show as a tree, two levels deep. Click a sub-issue, or press ↵ on it, to read and edit it in the same pane, a teammate's too. **esc** or **← parent** goes back. The list keeps the parent selected.
+  - **In Client and Internal,** your open sub-issues sit under their parent at every level, so a sub-issue of a sub-issue now shows. A parent row has a count of the rows under it: click it, or press → and ←, to show or hide them. TodoHub remembers the hidden rows on this Mac.
+  - **On Today,** an issue you add brings your open sub-issues with it, and they go with it when it comes off Today or moves to the next day. **For today** on an Inbox card brings the subtasks it adds. A sub-issue sits under its parent, and the parent moves up to where its most urgent sub-issue would be.
+- **Today shows each row's status, and High or Urgent.** **Sort**, at the top right, orders each side by urgency (as before), by status, or by client or project. TodoHub remembers your choice on this Mac.
+- **Set up in the app, with no Terminal:** when TodoHub has no working Linear key or no team, it opens on a setup screen, one step at a time. Paste a Linear API key (TodoHub checks it with Linear and keeps it in the Keychain), pick your team, and check that Claude Code is installed and signed in: **Sign in…** opens Terminal with `claude auth login`. Claude Desktop, the GitHub CLI (with Dev tools on) and the schedule can wait. **Ready** lists every step, and **Open TodoHub** starts the app. If your key and team already work, TodoHub opens as before.
+
+## v0.20.0
+
+- **Milestones from Linear:** a project with milestones has **By milestone** and **By status** tabs. By milestone shows each milestone in Linear's order, with its target date, your issues and Linear's progress, and marks the next one. In the sidebar, each project shows its next milestone and its date. The reading pane and the Inbox cards have a **Milestone** field, and the sweep suggests a milestone for a card with a project. The morning plan also looks at the issues in each project's next milestone and in late milestones, after the issues that are due, urgent or in progress.
+- **Other teams is hidden** in **Settings → Linear** while its list is empty, because most people cannot make a private team in Linear. A team that you already added stays, and so do the Team field on cards and the sweep's recommendation. To show the list, put a team key in `settings.json`: `"linear": {"other_team_keys": ["OPS"]}`.
+- **Team rule:** with other teams, **Settings → Linear** has a **Team rule** under **Other teams**. It says when the sweep and the capture box recommend one of your other teams for a card. The default rule sends a task that must not show in your team to the team that the fewest people see. Edit it to name your teams, for example "Hiring and pay go to Leadership. Personal matters go to my own team." Your rule replaces the default, and it shows "default changed" when a later release changes the default.
+- **A guide and a data-flow page:** the shortcuts sheet (**?**) links to a **Guide** for setup and daily use, and to **Where your data goes**: what TodoHub reads from each source, what stays on your Mac, and what goes to Linear and to other services. The shortcuts list now scrolls inside the sheet, so its last rows stay in view on a short window.
+- **Weekly cost cap:** **Settings → Schedule** has a **Cap**. When this week's runs (from Monday) cost that much, scheduled sweeps and **Run now** pause until Monday, and the sidebar says **Sweeps paused**. A capture, a reply draft, Block time and a re-plan still run. No cap is the default. Gmail drafts, Block time and session names now count their cost, so the **Cost this week** tile in **Insights** and the sweep history show every run, each with its own name.
+- **Find a client or a project by typing:** the **Client** and **Project** fields in the reading pane and on Inbox cards open a menu with a filter box. Type any part of a name and press Enter. Names that start with your text come first, and the groups stay (Open work, Own project, Client projects). **⇧L** opens the client menu and **⇧P** the project menu. In the menu, ↑↓ move, Esc closes, and 1–9 pick from the top while the box is empty. **New project…** starts with the name that you typed.
+
 ## v0.19.0
 
 - **A team for each card:** **Settings → Linear** has an **Other teams** list in place of the one Private team. It holds the teams that a card can also go to, such as a private team that you share with a few people and a private team of your own. Each row shows who sees the team. Your Private team of v0.18 is the first team in the list.

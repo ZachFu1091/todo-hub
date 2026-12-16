@@ -311,6 +311,20 @@ export interface LinearSettings {
   due_today: boolean;             // a task with no date is due the day it is approved; off, it has none
 }
 
+/** What the first-run setup checks (GET /api/setup). */
+export interface SetupState {
+  linear: { state: "ok" | "missing" | "refused" | "unreachable"; viewer_name: string | null; error: string | null };
+  team_key: string;                  // "" until a team is chosen
+  claude_code: { path: string | null; signed_in: boolean; email: string | null; org: string | null };
+  claude_desktop: boolean;
+  gh: { needed: boolean; state: "ok" | "signed_out" | "missing" | null };   // null when Dev tools are off
+}
+
+/** The setup shows in place of the app: no working Linear key, or no team. Linear being down is not a reason. */
+export function needsSetup(s: SetupState): boolean {
+  return s.linear.state === "missing" || s.linear.state === "refused" || !s.team_key;
+}
+
 export interface SourceStatus {
   source: Source;
   ok: boolean;
@@ -333,6 +347,8 @@ export interface Run {
   scope?: Source | null;
   /** Each enabled source's latest report across sweeps, and when it last worked. */
   source_overview?: SourceOverview[];
+  /** This week's cost against the weekly cap. Only on the latest sweep. */
+  week_cost?: WeekCost;
 }
 
 /** A source the sweep skipped on purpose reports ok, with a note that starts "Off:" (GitHub without gh). */
@@ -384,6 +400,13 @@ export interface Schedule {
   supported: boolean;
 }
 
+/** What every run cost this week (from Monday, local time) against the weekly cap (Settings → Schedule). */
+export interface WeekCost {
+  week_usd: number;
+  weekly_cap: number | null;      // null = no cap
+  paused: string | null;          // why sweeps don't run, once the cost reaches the cap
+}
+
 /** Settings → You → Your work. Internal (the issues with no client label) is always on. */
 export interface Sides {
   client_side: boolean;           // the Client tab, the client balance and meeting prep; off, every issue is Internal
@@ -396,6 +419,7 @@ export interface AppSettings {
   every_source: SourcePrompt;     // rules Claude reads after the prompts of all sources; empty by default
   team_rule: SourcePrompt;        // Settings → Linear → Team rule: when a card goes to a team other than yours
   schedule: Schedule;
+  cost: WeekCost;
   daylight: { place: string; latitude: number | null; longitude: number | null };
   about_me: string;               // Settings → You → About you, else sweep.about_me in config.toml
   slack_groups: string[];         // Settings → You → Slack groups: "@data-team", the groups that include you
@@ -606,9 +630,10 @@ export interface IssueEdit {
   milestone?: string | null;
 }
 
-/** A sub-issue in the reading pane. */
+/** A sub-issue in the reading pane, with its own sub-issues: two levels under the pane's issue. */
 export interface SubIssue extends Issue {
   assignee: string | null;
+  sub_issues: SubIssue[];
 }
 
 export interface TodayItem {
@@ -778,6 +803,7 @@ export const api = {
   setSource: (key: string, state: SourceState) =>
     call<AppSettings>("PUT", `/api/settings/sources/${encodeURIComponent(key)}`, { state }),
   setSchedule: (s: Pick<Schedule, "every" | "start" | "end" | "days">) => call<AppSettings>("PUT", "/api/settings/schedule", s),
+  setWeeklyCap: (weekly_cap: number | null) => call<AppSettings>("PUT", "/api/settings/weekly-cap", { weekly_cap }),
   installSchedule: () => call<AppSettings>("POST", "/api/settings/schedule/install"),
   setDaylightPlace: (d: AppSettings["daylight"]) => call<AppSettings>("PUT", "/api/settings/daylight", d),
   setAboutMe: (about_me: string) => call<AppSettings>("PUT", "/api/settings/about-me", { about_me }),
@@ -787,6 +813,9 @@ export const api = {
   setLinear: (change: Partial<LinearSettings>) => call<AppSettings>("PUT", "/api/settings/linear", change),
   /** The Linear teams you can see; it works when the saved team is gone. */
   teams: () => call<Team[]>("GET", "/api/teams"),
+  setup: () => call<SetupState>("GET", "/api/setup"),
+  saveLinearKey: (key: string) => call<SetupState>("PUT", "/api/setup/linear-key", { key }),
+  claudeLogin: () => call<{ ok: boolean }>("POST", "/api/setup/claude-login"),
   setPrompt: (kind: "code" | "review" | "chat", prompt: string) =>
     call<AppSettings>("PUT", `/api/settings/prompts/${kind}`, { prompt }),
   setSourcePrompt: (key: string, prompt: string) =>

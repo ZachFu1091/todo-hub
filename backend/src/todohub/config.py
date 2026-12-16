@@ -213,6 +213,7 @@ class Settings:
     schedule_start: int = 8          # first sweep of the day (hour)
     schedule_end: int = 16           # last possible sweep (hour)
     schedule_days: str = "weekdays"  # or "every day"
+    weekly_cap: float | None = None  # Settings → Schedule: sweeps pause once this week's runs cost this many US$
 
     @property
     def home(self) -> Path:
@@ -409,6 +410,9 @@ def apply_overrides(s: Settings, data: dict) -> None:
         s.schedule_every, s.schedule_start, s.schedule_end = every, start, end
     if sched.get("days") in SCHEDULE_DAYS:
         s.schedule_days = sched["days"]
+    cap = data.get("weekly_cap")
+    if type(cap) in (int, float) and cap > 0:
+        s.weekly_cap = float(cap)
     day = data.get("daylight")
     if isinstance(day, dict):
         s.daylight_place = str(day.get("place") or "")[:80]
@@ -479,7 +483,7 @@ def _coord(value, limit: float) -> float | None:
 
 
 def get_linear_key() -> str:
-    """The Linear personal API key: macOS Keychain first, then $LINEAR_API_KEY."""
+    """The Linear personal API key: $LINEAR_API_KEY first, then the macOS Keychain."""
     env = os.environ.get("LINEAR_API_KEY")
     if env:
         return env
@@ -487,7 +491,7 @@ def get_linear_key() -> str:
 
     key = keyring.get_password(KEYRING_SERVICE, KEYRING_LINEAR)
     if not key:
-        raise RuntimeError(f"No Linear API key. In Terminal, run {set_key_command()}")
+        raise RuntimeError("No Linear API key. Open TodoHub to paste one, or run `todohub set-linear-key`.")
     return key
 
 

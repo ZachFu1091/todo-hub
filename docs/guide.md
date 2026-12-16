@@ -1,0 +1,82 @@
+# TodoHub guide
+
+This guide is for people who use TodoHub. It needs no code. The [README](../README.md) is for developers.
+
+To see where your data goes, read [Where your data goes](data-flow.md).
+
+## What TodoHub does
+
+TodoHub reads Slack, Gmail, Grain, Google Calendar, HubSpot, Linear and GitHub for you, a few times each workday. It finds the tasks in them: asks, your promises, meeting action items, deadlines and review requests. Each task waits in the **Inbox** as a card. A card goes to Linear only when you click **Approve**.
+
+## Before you start
+
+You need:
+
+- A Mac with Apple Silicon.
+- Claude Code, installed and signed in. In Terminal, `claude --version` must show a version.
+- The apps that you want TodoHub to read, connected at [claude.ai/settings/connectors](https://claude.ai/settings/connectors): Slack, Gmail, Grain, Google Calendar and HubSpot. TodoHub reads only the ones you connect.
+- A Linear personal API key. Make it in Linear: **Settings → Account → Security & Access → Personal API keys**.
+- Optional: `gh`, the GitHub command line, signed in. It adds GitHub review requests and the **Pull requests** tab.
+
+## Install
+
+1. Download the `.dmg` from the [newest release](https://github.com/tdody/todo-hub/releases/latest).
+2. Open it, and drag **TodoHub** to **Applications**.
+3. Apple did not sign TodoHub. Before the first open, run this command one time in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/TodoHub.app
+   ```
+
+   If macOS said that TodoHub "is damaged" or "could not be verified", run the command, then open TodoHub again.
+
+## Set up
+
+1. Open TodoHub. The setup shows one step at a time. Click **Continue** after each step, or **Skip for now** on a step that can wait.
+   - **Linear key:** paste your Linear personal API key, then click **Check and save**. TodoHub keeps it in your Mac's Keychain.
+   - **Your team:** pick the Linear team where approved tasks go.
+   - **Claude Code:** TodoHub checks that it is installed and signed in. **Sign in…** opens Terminal with Claude Code's sign-in.
+   - **Claude Desktop**, **GitHub CLI** and **Schedule** can wait. The **GitHub CLI** step shows only when Dev tools are on. **Set it up** runs the sweep every 2 hours from 8 am to 4 pm on weekdays.
+2. On the last step, click **Open TodoHub**.
+3. In **Settings → Sources**, untick the sources that you do not want. Click **Check all now** for a first read.
+
+After an update, macOS can ask whether `todohub-backend` can use the Linear key in your Keychain. Choose **Always Allow**.
+
+## A normal day
+
+- **Inbox:** each card shows the task, why it is a task, and a link to its source.
+  - **Approve** (**a**) makes the Linear issue.
+  - **Drop** (**d**) removes the card. Pick a reason, so the next read learns from it.
+  - **Snooze** (**s**) hides the card for a time.
+  - **Undo** (**⌘Z**) reverses the last actions.
+- **Today:** your list for the day.
+  - The tabs under the title (or **v**), as in Client and Internal, sort each side **By urgency**, **By status**, or **By client or project**. Each row shows its status, and **High** or **Urgent**.
+  - Add an issue, and your open sub-issues of it come too. Take it off, or move it to the next day, and they go with it. A sub-issue sits under its parent when both are on Today.
+  - In the morning, Claude suggests a plan. Tick what you take on, then click **Start my day**.
+  - During the day, the list shows what is late and due. Claude writes a short note at midday.
+  - In the evening, the wrap-up shows what you did and suggests a next step for each open issue. **Wrap my day** moves the rest to the next workday.
+- **Client** and **Internal:** all your open Linear issues.
+  - Your sub-issues sit under their parent. Click the count on a parent row, or press **→** and **←**, to show or hide them.
+- **Reading pane:** click a sub-issue to open it in the same pane. Press **esc**, or click **← parent**, to go back.
+- **?** shows every keyboard shortcut.
+
+TodoHub never sends a message for you. A drafted reply is copied, or saved as a Gmail draft, for you to send.
+
+## What it costs
+
+Each read is one Claude Code run on your Claude plan. By default, it uses the Sonnet model, with up to 60 steps. Captures, plans, notes, wrap-ups, Gmail drafts, Block time and session names are runs too. **Insights** shows what all runs cost this week, and the cost of each run. The cost is Claude Code's figure, at list price. To lower the cost, read less often: change it in **Settings → Schedule**.
+
+To limit the cost, set a **Cap** in **Settings → Schedule**. The week starts on Monday. When this week's runs cost as much as the cap, the reads stop until Monday, and the sidebar says **Sweeps paused**. A capture, a draft and the other runs that you start for one item still run.
+
+## When something fails
+
+**Settings → Sources** shows the last result of each source. A failed claude.ai source has **Open claude.ai ↗**, to connect the app again.
+
+If you cannot fix it, send these 4 things to the person who set you up, or open a [GitHub issue](https://github.com/tdody/todo-hub/issues):
+
+1. The exact error text, or a screenshot of where it shows.
+2. A screenshot of **Settings → Sources**.
+3. The lines after `--- claude.ai connectors ---` at the end of your newest `sweep-….log`, in `~/Library/Application Support/TodoHub/logs/`. These lines show only how the connectors loaded.
+4. Your version, from **Settings → Updates**.
+
+Do not send a whole log. It holds the prompt, with the titles of your Linear issues.

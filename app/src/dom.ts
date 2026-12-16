@@ -33,6 +33,10 @@ export function svg(tag: string, attrs: Record<string, string | number> = {}, ..
   return el;
 }
 
+export function listWords(parts: string[]): string {
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
 export function link(text: string, url: string | null, cls = "link"): HTMLElement {
   if (!url) return h("span", { class: cls }, text);
   return h("a", { class: cls, href: url, onclick: (e: Event) => { e.preventDefault(); void openUrl(url); } }, text);
@@ -82,7 +86,7 @@ export function pageHead(title: string, opts: { sub?: string; tabs?: PageTab[]; 
     h("div", { class: "page-tabline" },
       h("div", { class: "page-tabs", role: "tablist", "aria-label": opts.label ?? `${title} view` },
         ...opts.tabs.map((t) => h("button", {
-          role: "tab", class: t.on ? "on" : "", "aria-selected": String(t.on), onclick: t.select,
+          role: "tab", class: t.on ? "on" : "", "aria-selected": String(t.on), onclick: t.select, "data-focus": `page-tab-${t.id}`,
           id: t.controls && `tab-${t.id}`, "aria-controls": t.controls, tabindex: t.controls && (t.on ? "0" : "-1"),
         }, t.label, t.count !== undefined && h("span", { class: "count" }, String(t.count))))),
       opts.right ? h("span", { class: "page-right" }, opts.right) : ""));

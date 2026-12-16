@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from todohub.config import Settings
-from todohub.linear import Linear, LinearError, client_labels_of, matching_client_labels, shape_issue
+from todohub.linear import Linear, LinearAuthError, LinearError, client_labels_of, matching_client_labels, shape_issue
 from conftest import make_issue
 
 
@@ -421,3 +421,29 @@ def test_create_issue_sends_subscribers_only_when_given():
     lin.create_issue(**kw)
     assert sent[0]["subscriberIds"] == ["me"] and sent[0]["assigneeId"] == "u-sam"
     assert "subscriberIds" not in sent[1]
+
+
+def test_a_refused_key_is_a_linear_auth_error():
+    with pytest.raises(LinearAuthError, match="401"):
+        Linear("k", transport=transport(lambda r: httpx.Response(401))).viewer_name()
+    refused = {"errors": [{"message": "Authentication required, not authenticated",
+                           "extensions": {"code": "AUTHENTICATION_ERROR"}}]}
+    with pytest.raises(LinearAuthError, match="Authentication required"):
+        Linear("k", transport=transport(lambda r: httpx.Response(400, json=refused))).viewer_name()
+
+
+def test_linear_being_down_is_not_an_auth_error():
+    def boom(request):
+        raise httpx.ConnectError("offline")
+
+    with pytest.raises(LinearError) as caught:
+        Linear("k", transport=transport(boom)).viewer_name()
+    assert not isinstance(caught.value, LinearAuthError)
+
+
+def test_viewer_name():
+    def ok(request):
+        assert "viewer" in json.loads(request.content)["query"]
+        return httpx.Response(200, json={"data": {"viewer": {"name": "Ada Lovelace"}}})
+
+    assert Linear("k", transport=transport(ok)).viewer_name() == "Ada Lovelace"

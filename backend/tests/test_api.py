@@ -338,7 +338,7 @@ def test_capture_link_starts_claude(env):
     # a running capture doesn't block sweeps, and vice versa
     assert client.post("/api/sweep").status_code == 202
     assert client.get("/api/runs/latest?kind=capture").json()["trigger"] == "capture"
-    assert client.get("/api/runs/latest").json() == {}
+    assert client.get("/api/runs/latest").json() == {"week_cost": {"week_usd": 0, "weekly_cap": None, "paused": None}}
 
 
 def test_drop_reason_and_stats(env):
@@ -397,6 +397,33 @@ def test_for_today_puts_the_new_issue_on_today_and_undo_takes_it_off(env):
     assert db.get_undo(cid)["today"] == {"day": today["day"], "issue_id": "id-ENG-100"}
     assert client.post(f"/api/candidates/{cid}/undo").status_code == 200
     assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1"]
+
+
+def test_for_today_puts_the_subtasks_on_today_too_and_undo_takes_them_off(env):
+    client, db, fake, _ = env
+    client.put("/api/today", json={"issue_ids": ["id-ENG-1"]})
+    cid = seed(db, subtasks=[{"title": "Pull the list"}, {"title": "Send to Sam"}])
+    body = client.post(f"/api/candidates/{cid}/approve", json={"for_today": True}).json()
+    added = [body["issue"]["id"], *(s["id"] for s in body["subtasks"])]
+    assert len(added) == 3
+    assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1", *added]
+    fake.fail_delete = {added[0]}                     # the parent won't delete: undo stops after the subtasks
+    assert client.post(f"/api/candidates/{cid}/undo").status_code == 502
+    assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1", added[0]]
+    fake.fail_delete = set()
+    assert client.post(f"/api/candidates/{cid}/undo").status_code == 200
+    assert [i["issue_id"] for i in client.get("/api/today").json()["items"]] == ["id-ENG-1"]
+
+
+def test_for_today_warns_once_for_the_subtasks_that_do_not_fit(env):
+    client, db, fake, _ = env
+    client.put("/api/today", json={"issue_ids": [f"id-ENG-{n}" for n in range(1, 30)]})
+    cid = seed(db, subtasks=[{"title": "Pull the list"}, {"title": "Send to Sam"}])
+    body = client.post(f"/api/candidates/{cid}/approve", json={"for_today": True}).json()
+    today = [i["issue_id"] for i in client.get("/api/today").json()["items"]]
+    assert len(today) == 30 and today[-1] == body["issue"]["id"]
+    left = ", ".join(s["identifier"] for s in body["subtasks"])
+    assert body["warnings"] == [f"Today is full (30 issues), so {left} are not on it."]
 
 
 def test_for_today_leaves_a_full_today_alone(env):
@@ -973,10 +1000,15 @@ def test_issue_preview_lists_sub_issues(env):
     mine.update(parent=parent, team={"id": "team-eng"}, assignee={"name": "Sam"}, createdAt="2026-11-05T10:00:00Z")
     other = make_issue("OPS-7", "Rotate the key")
     other.update(parent=parent, team={"id": "team-ops"}, createdAt="2026-11-04T10:00:00Z")
-    fake.issues += [mine, other]
+    grand = make_issue("ENG-6", "Count the rows")
+    grand.update(parent={"id": "id-ENG-5", "identifier": "ENG-5", "title": "Check the CSV"}, createdAt="2026-11-06T10:00:00Z")
+    fake.issues += [mine, other, grand]
     subs = client.get("/api/issues/ENG-1/preview").json()["sub_issues"]
     assert [(s["identifier"], s["state"]["name"], s["assignee"]) for s in subs] == [
         ("OPS-7", "Todo", None), ("ENG-5", "Done", "Sam")]
+    # One more level, for the pane's tree; Linear's query stops there.
+    assert [[g["identifier"] for g in s["sub_issues"]] for s in subs] == [[], ["ENG-6"]]
+    assert subs[1]["sub_issues"][0]["sub_issues"] == []
     assert client.get("/api/issues/ENG-2/preview").json()["sub_issues"] == []
 
 

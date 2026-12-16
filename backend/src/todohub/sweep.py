@@ -572,23 +572,35 @@ class ClaudeCodeError(RuntimeError):
     pass
 
 
-def run_claude_code(settings: Settings, cmd: list[str], timeout: int) -> dict:
+def run_claude_code(settings: Settings, cmd: list[str], timeout: int, trigger: str) -> dict:
     """Run a one-off ``claude -p … --output-format json`` in the sweep dir and return its JSON result.
-    Raises ClaudeCodeError, with the reason, when Claude Code is missing, times out or fails."""
+    The run and its cost go in the runs table as ``trigger``. Raises ClaudeCodeError, with the reason,
+    when Claude Code is missing, times out or fails."""
     settings.sweep_dir.mkdir(parents=True, exist_ok=True)
+    db = DB(settings.db_path)
+    run_id = db.start_run(trigger, now_iso())
+    result: dict = {}
+    error = None
     try:
-        proc = subprocess.run(cmd, cwd=settings.sweep_dir, env=_env(), capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
-        raise ClaudeCodeError(f"Can't find Claude Code at {settings.claude_path!r}.") from None
-    except subprocess.TimeoutExpired:
-        raise ClaudeCodeError(f"Claude Code did not finish in {timeout} s.") from None
-    try:
-        result = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ClaudeCodeError(f"Claude Code failed: {proc.stderr.strip()[:300]}") from None
-    if result.get("is_error") or proc.returncode != 0:
-        raise ClaudeCodeError(f"Claude Code failed: {str(result.get('result', ''))[:300]}")
-    return result
+        try:
+            proc = subprocess.run(cmd, cwd=settings.sweep_dir, env=_env(), capture_output=True, text=True, timeout=timeout)
+        except FileNotFoundError:
+            raise ClaudeCodeError(f"Can't find Claude Code at {settings.claude_path!r}.") from None
+        except subprocess.TimeoutExpired:
+            raise ClaudeCodeError(f"Claude Code did not finish in {timeout} s.") from None
+        try:
+            result = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            raise ClaudeCodeError(f"Claude Code failed: {proc.stderr.strip()[:300]}") from None
+        if result.get("is_error") or proc.returncode != 0:
+            raise ClaudeCodeError(f"Claude Code failed: {str(result.get('result', ''))[:300]}")
+        return result
+    except Exception as exc:
+        error = str(exc)
+        raise
+    finally:
+        db.finish_run(run_id, "ok" if error is None else "error", cost_usd=result.get("total_cost_usd"),
+                      num_turns=result.get("num_turns"), error=error)
 
 
 def refresh_linear_context(settings: Settings, db: DB) -> list[dict]:
@@ -730,6 +742,16 @@ def sweep_starts(settings: Settings, db: DB) -> tuple[datetime, dict[str, dateti
     return min(sinces.values(), default=datetime.fromisoformat(last) if last else fallback), sinces
 
 
+def week_cost(settings: Settings, db: DB) -> dict:
+    """What this week's runs cost (from Monday 00:00, local time) and the weekly cap. Once the cost
+    reaches the cap, ``paused`` says why sweeps don't run."""
+    spent = db.cost_since(stats.first_day(1).astimezone(timezone.utc).isoformat())
+    cap = settings.weekly_cap
+    paused = (f"Sweeps are paused: this week's runs cost ${spent:.2f}, and the weekly cap is ${cap:.2f}. "
+              "They start again on Monday." if cap is not None and spent >= cap else None)
+    return {"week_usd": round(spent, 2), "weekly_cap": cap, "paused": paused}
+
+
 def run_sweep(settings: Settings, trigger: str = "manual", only: str | None = None) -> dict:
     """A sweep of every enabled source, or of ``only`` that one ("Check now" in the app). A
     one-source sweep reads that source from its own last success, like a full one."""
@@ -741,6 +763,9 @@ def run_sweep(settings: Settings, trigger: str = "manual", only: str | None = No
         db = DB(settings.db_path)
         stale = datetime.now(timezone.utc) - timedelta(minutes=settings.timeout_minutes + 5)
         db.mark_stale_runs(stale.replace(microsecond=0).isoformat())
+        if paused := week_cost(settings, db)["paused"]:
+            log.info(paused)
+            return {"status": "paused", "error": paused}
 
         since, sinces = sweep_starts(settings, db)
         log_path = _log_path(settings, "sweep")
