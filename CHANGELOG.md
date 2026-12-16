@@ -2,6 +2,10 @@
 
 What changed in each TodoHub release, newest first. The app's update panel shows the newest section, and anyone can read this file.
 
+## v0.21.1
+
+- **Today's sort uses tabs, as Client and Internal do:** **By urgency**, **By status** and **By client or project** sit under the title, in place of the Sort buttons at the top right, and **v** steps through them. A keyboard user on a page tab, in Today, Client or Internal, keeps the focus when the page refreshes.
+
 ## v0.21.0
 
 - **Sub-issues, easier to reach:**
